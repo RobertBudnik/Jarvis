@@ -48,18 +48,26 @@ async function reminders(w: { start: Date; end: Date }, dry: boolean) {
   const res = await fetch(icsUrl, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`Kalendarz: HTTP ${res.status}`);
   const ics = await res.text();
-  const allDay = env("REMINDER_ALLDAY_TIME", "09:00");
+  // Ile minut przed wydarzeniem przypominać (domyślnie 15).
+  const leadMs = Number(env("REMINDER_LEAD_MINUTES", "15")) * 60_000;
+  // Wydarzenia całodniowe: przypomnienie o tej godzinie; puste = pomijaj (np. święta, urodziny).
+  const allDay = process.env.REMINDER_ALLDAY_TIME?.trim() || null;
+  // Szukamy wydarzeń, których START wypada w oknie przesuniętym o czas wyprzedzenia.
   // Okno może przechodzić przez północ – sprawdzamy oba dni.
-  const days = [...new Set([warsawDate(w.start), warsawDate(new Date(w.end.getTime() - 1))])];
+  const shifted = { start: new Date(w.start.getTime() + leadMs), end: new Date(w.end.getTime() + leadMs) };
+  const days = [...new Set([warsawDate(shifted.start), warsawDate(new Date(shifted.end.getTime() - 1))])];
   const due = [];
   for (const day of days) {
     for (const e of eventsForDay(ics, day)) {
-      const localTime = e.time ?? allDay;
-      if (inWindow(warsawToUtc(day, localTime), w)) due.push({ localTime, text: parseTag(e.title).text });
+      if (e.time) {
+        if (inWindow(warsawToUtc(day, e.time), shifted)) due.push({ localTime: e.time, lead: leadMs / 60_000, text: parseTag(e.title).text });
+      } else if (allDay && inWindow(warsawToUtc(day, allDay), w)) {
+        due.push({ localTime: "cały dzień", lead: 0, text: parseTag(e.title).text });
+      }
     }
   }
   const results = [];
-  for (const r of due) results.push({ ...r, ...(await telegram(reminderMessage(r.text, r.localTime), dry)) });
+  for (const r of due) results.push({ ...r, ...(await telegram(reminderMessage(r.text, r.localTime, r.lead), dry)) });
   return results;
 }
 
