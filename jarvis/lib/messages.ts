@@ -28,8 +28,9 @@ export function briefMessage(b: {
   return lines.join("\n");
 }
 
-export function reminderMessage(text: string, localTime: string): string {
-  return `⏰ <b>Przypomnienie</b> (${localTime})\n${esc(text)}`;
+export function reminderMessage(text: string, localTime: string, leadMinutes = 0): string {
+  const when = leadMinutes > 0 ? `za ${leadMinutes} min, o ${localTime}` : localTime;
+  return `⏰ <b>Przypomnienie</b> (${when})\n${esc(text)}`;
 }
 
 export function researchMessage(topics: { title: string; angle: string; url: string; source: string }[], failedSources: string[] = []): string {
