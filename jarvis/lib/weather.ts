@@ -1,0 +1,48 @@
+// Pogoda z Open-Meteo (darmowe, bez klucza API).
+
+export interface Weather {
+  description: string;
+  tempMin: number;
+  tempMax: number;
+  rainChance: number; // %
+}
+
+const CODES: Record<number, string> = {
+  0: "bezchmurnie", 1: "przeważnie słonecznie", 2: "częściowe zachmurzenie", 3: "pochmurno",
+  45: "mgła", 48: "mgła z szadzią",
+  51: "lekka mżawka", 53: "mżawka", 55: "gęsta mżawka",
+  61: "lekki deszcz", 63: "deszcz", 65: "ulewa",
+  66: "marznący deszcz", 67: "silny marznący deszcz",
+  71: "lekki śnieg", 73: "śnieg", 75: "intensywny śnieg", 77: "ziarnisty śnieg",
+  80: "przelotne opady", 81: "przelotny deszcz", 82: "gwałtowne ulewy",
+  85: "przelotny śnieg", 86: "intensywne opady śniegu",
+  95: "burza", 96: "burza z gradem", 99: "silna burza z gradem",
+};
+
+export function describeWeatherCode(code: number): string {
+  return CODES[code] ?? "zmienna pogoda";
+}
+
+/** Parsuje odpowiedź /v1/forecast (daily) – wydzielone, żeby dało się testować bez sieci. */
+export function parseForecast(data: any): Weather {
+  const d = data?.daily;
+  if (!d?.weather_code?.length) throw new Error("Nieoczekiwana odpowiedź Open-Meteo");
+  return {
+    description: describeWeatherCode(d.weather_code[0]),
+    tempMin: Math.round(d.temperature_2m_min[0]),
+    tempMax: Math.round(d.temperature_2m_max[0]),
+    rainChance: Math.round(d.precipitation_probability_max?.[0] ?? 0),
+  };
+}
+
+export async function fetchWeather(lat: string, lon: string): Promise<Weather> {
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  url.searchParams.set("latitude", lat);
+  url.searchParams.set("longitude", lon);
+  url.searchParams.set("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max");
+  url.searchParams.set("timezone", "Europe/Warsaw");
+  url.searchParams.set("forecast_days", "1");
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`Open-Meteo: HTTP ${res.status}`);
+  return parseForecast(await res.json());
+}
