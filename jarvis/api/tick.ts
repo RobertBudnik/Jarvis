@@ -23,7 +23,8 @@ import { safeEqual } from "../lib/auth.js";
 import { inWindow, tickWindow, warsawDate, warsawToUtc, warsawWeekday } from "../lib/time.js";
 import { dueReminders } from "../lib/calendar.js";
 import { reminderMessage } from "../lib/messages.js";
-import { setWebhook } from "../lib/telegram.js";
+import { setMyCommands, setWebhook } from "../lib/telegram.js";
+import { MENU_COMMANDS } from "../lib/assistant.js";
 import { spokenReminder } from "../lib/spoken.js";
 import { briefParts, cleanupBefore, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
 
@@ -59,11 +60,16 @@ async function cleanupNow(dry: boolean) {
   return cleanupBefore(sent.sent);
 }
 
-/** Jednorazowa rejestracja webhooka rozmowy: Telegram → /api/telegram-webhook. */
+/** Jednorazowa rejestracja webhooka rozmowy (Telegram → /api/telegram-webhook) i menu komend. */
 async function registerWebhook(origin: string, dry: boolean) {
   const url = `${origin}/api/telegram-webhook`;
   if (dry) return { dry: true, url };
-  return { url, info: await setWebhook({ token: env("TELEGRAM_BOT_TOKEN"), url, secret: env("TELEGRAM_WEBHOOK_SECRET") }) };
+  const info = await setWebhook({ token: env("TELEGRAM_BOT_TOKEN"), url, secret: env("TELEGRAM_WEBHOOK_SECRET") });
+  // Menu komend to dodatek – jego błąd nie psuje podłączenia webhooka.
+  const menu = await setMyCommands({ token: env("TELEGRAM_BOT_TOKEN"), commands: MENU_COMMANDS })
+    .then(() => MENU_COMMANDS.map((c) => `/${c.command}`))
+    .catch((e) => `błąd menu: ${e instanceof Error ? e.message : e}`);
+  return { url, info, menu };
 }
 
 async function reminders(w: { start: Date; end: Date }, dry: boolean) {

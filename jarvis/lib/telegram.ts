@@ -86,6 +86,11 @@ export async function downloadFile(opts: { token: string; fileId: string }): Pro
   return { base64: buf.toString("base64"), mime: /\.(oga|ogg)$/i.test(file.file_path) || !/\./.test(file.file_path) ? "audio/ogg" : "audio/mpeg" };
 }
 
+/** Menu komend widoczne po wpisaniu „/” w czacie z botem. */
+export async function setMyCommands(opts: { token: string; commands: { command: string; description: string }[] }): Promise<void> {
+  await api(opts.token, "setMyCommands", { commands: opts.commands });
+}
+
 export async function setWebhook(opts: { token: string; url: string; secret: string }): Promise<unknown> {
   await api(opts.token, "setWebhook", {
     url: opts.url,

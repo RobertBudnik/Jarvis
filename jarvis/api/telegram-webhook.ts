@@ -1,7 +1,8 @@
 // Rozmowa z Jarvisem: Telegram wysyła tu każdą wiadomość do bota (webhook ustawiasz raz: /api/tick?key=...&send=setwebhook).
 //   • tekst / głosówka → Gemini rozpoznaje intencję: przypomnienie, dopytanie o godzinę, plan dnia, brief, research albo rozmowa,
 //   • przypomnienie → wydarzenie „⏰ …” w Google Calendar (konto serwisowe) + przycisk „Cofnij”,
-//   • komendy bez AI: /plan, /jutro, /brief, /research, /start, /help (pomoc: komendy, harmonogram, status konfiguracji).
+//   • komendy bez AI: /plan (/dziś, „/plan jutro”), /jutro, /brief, /research (/tematy), /help (/start, /pomoc);
+//     nieznana komenda → krótka lista dostępnych.
 //   • research (komenda albo prośba) jest przypinany – poranne czyszczenie czatu go omija.
 // Głosem odpowiadamy tylko na głos. Odpowiadamy wyłącznie na czat TELEGRAM_CHAT_ID.
 // Zawsze zwracamy 200 (poza złym sekretem), żeby Telegram nie ponawiał w kółko tej samej wiadomości.
@@ -12,7 +13,7 @@ import { checkWhen, detectIntent, intentPrompt, readUpdate, replyMode, type Inco
 import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
 import { EXACT_MARK } from "../lib/calendar.js";
-import { helpConfigFromEnv, helpMessage, reminderSavedMessage } from "../lib/messages.js";
+import { helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
 import { briefParts, geminiModel, planFor, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
 
@@ -48,14 +49,15 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>): Promise<unkno
 
   if (inc.kind === "command") {
     switch (inc.command) {
-      case "plan": case "dzis": return telegram(await planFor(today), false, { replyTo: inc.messageId });
+      case "plan": return telegram(await planFor(today), false, { replyTo: inc.messageId });
       case "jutro": return telegram(await planFor(tomorrow(today)), false, { replyTo: inc.messageId });
       case "brief": { const b = await briefParts(now); return telegram(b.html, false, { replyTo: inc.messageId }); }
       case "research": {
         await sendTyping({ token: token(), chatId: chatId() });
         return sendResearch(now, today, false, inc.messageId);
       }
-      default: return telegram(helpMessage(helpConfigFromEnv(process.env)), false, { replyTo: inc.messageId });
+      case "help": return telegram(helpMessage(helpConfigFromEnv(process.env)), false, { replyTo: inc.messageId });
+      case "unknown": return telegram(unknownCommandMessage(inc.raw), false, { replyTo: inc.messageId });
     }
   }
 
