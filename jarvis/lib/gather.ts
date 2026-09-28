@@ -1,8 +1,14 @@
-// Zbiera dane do briefu. Każde źródło może zawieść niezależnie – Jarvis i tak zadzwoni.
-import type { BriefInput } from "./brief.js";
+// Zbiera dane do briefu. Każde źródło może zawieść niezależnie – brief i tak wyjdzie.
 import { fetchWeather } from "./weather.js";
 import { fetchEvents } from "./calendar.js";
 import { polishDateLabel, warsawDate } from "./time.js";
+
+export interface BriefInput {
+  dateLabel: string; // "sobota, 26 września"
+  weather: { description: string; tempMin: number; tempMax: number; rainChance: number } | null;
+  events: { time: string | null; title: string }[] | null; // null = kalendarz niepodpięty/niedostępny
+  userName: string;
+}
 
 export async function gatherBrief(now: Date): Promise<BriefInput> {
   const lat = process.env.WEATHER_LAT || "52.4064"; // Poznań

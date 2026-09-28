@@ -29,15 +29,6 @@ export function warsawToUtc(date: string, time: string): Date {
   return guess;
 }
 
-/**
- * Kiedy Jarvis ma zadzwonić dziś. Zwraca ISO (do schedulePlan.earliestAt),
- * albo null, jeśli ta godzina już minęła – wtedy dzwonimy od razu.
- */
-export function todaysCallTime(now: Date, callTime: string): string | null {
-  const target = warsawToUtc(warsawDate(now), callTime);
-  return target.getTime() > now.getTime() + 60_000 ? target.toISOString() : null;
-}
-
 /** "sobota, 26 września" */
 export function polishDateLabel(now: Date): string {
   return new Intl.DateTimeFormat("pl-PL", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" }).format(now);

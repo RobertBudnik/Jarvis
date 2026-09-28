@@ -1,7 +1,7 @@
 // WERSJA DARMOWA. Wołane co 5 minut przez cron-job.org (darmowy).
 // Przy każdym wywołaniu sprawdza, czy w bieżącym 5-minutowym oknie wypada:
 //   • poranny brief (BRIEF_TIME),
-//   • przypomnienie z kalendarza „Jarvis”,
+//   • przypomnienie REMINDER_LEAD_MINUTES (15) min przed wydarzeniem z kalendarza,
 //   • poniedziałkowy research AI + cyberbezpieczeństwo (RESEARCH_DAY, RESEARCH_TIME),
 // i wysyła to na Telegram. Bez bazy danych: okno jest liczone z zegara, więc nic się nie dubluje.
 //
@@ -20,7 +20,6 @@ import { safeEqual } from "../lib/auth.js";
 import { gatherBrief } from "../lib/gather.js";
 import { inWindow, tickWindow, warsawDate, warsawToUtc, warsawWeekday } from "../lib/time.js";
 import { eventsForDay } from "../lib/calendar.js";
-import { parseTag } from "../lib/reminders.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { pickTopics } from "../lib/gemini.js";
 import { briefMessage, reminderMessage, researchMessage } from "../lib/messages.js";
@@ -95,9 +94,9 @@ async function reminders(w: { start: Date; end: Date }, dry: boolean) {
   for (const day of days) {
     for (const e of eventsForDay(ics, day)) {
       if (e.time) {
-        if (inWindow(warsawToUtc(day, e.time), shifted)) due.push({ localTime: e.time, lead: leadMs / 60_000, text: parseTag(e.title).text });
+        if (inWindow(warsawToUtc(day, e.time), shifted)) due.push({ localTime: e.time, lead: leadMs / 60_000, text: e.title });
       } else if (allDay && inWindow(warsawToUtc(day, allDay), w)) {
-        due.push({ localTime: "cały dzień", lead: 0, text: parseTag(e.title).text });
+        due.push({ localTime: "cały dzień", lead: 0, text: e.title });
       }
     }
   }

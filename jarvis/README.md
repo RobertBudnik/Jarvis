@@ -60,10 +60,6 @@ Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:
 - Darmowy plan Gemini: Google może używać zapytań do ulepszania modeli – wysyłamy tylko publiczne nagłówki newsów.
 - Klucz `?key=` w adresie trafia do logów cron-job.org i Vercela – to Twoje konta, ale nie udostępniaj tego linku.
 
-## Wersja z telefonami (opcja płatna)
-
-Kod telefonów (Vapi) i SMS-ów (Twilio) nadal jest w projekcie: endpoint `/api/daily` i `/api/vapi-webhook`,
-zmienne w dolnej części `.env.example`. Nie jest wywoływany w wersji darmowej.
 
 ## Rozwój
 
