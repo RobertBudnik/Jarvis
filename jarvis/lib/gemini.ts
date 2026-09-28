@@ -51,10 +51,21 @@ export function mapTopics(raw: string, items: NewsRef[]): PickedTopic[] {
   return out.slice(0, 3);
 }
 
+// Chwilowe przeciążenie/limit Google (503, 429, 500) → jedno ponowienie po ok. 1,5 s.
+// Timeoutów nie ponawiamy (limit czasu funkcji). GEMINI_RETRY_MS tylko do testów.
+const RETRY_STATUSES = new Set([429, 500, 503]);
+async function fetchRetry(make: () => Promise<Response>): Promise<Response> {
+  const res = await make();
+  if (!RETRY_STATUSES.has(res.status)) return res;
+  await res.body?.cancel().catch(() => undefined);
+  await new Promise((r) => setTimeout(r, Number(process.env.GEMINI_RETRY_MS ?? 1500)));
+  return make();
+}
+
 export async function pickTopics(opts: { apiKey: string; model: string; items: NewsRef[]; today: string }): Promise<PickedTopic[]> {
   if (!opts.items.length) return [];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(opts.model)}:generateContent`;
-  const res = await fetch(url, {
+  const res = await fetchRetry(() => fetch(url, {
     method: "POST",
     headers: { "x-goog-api-key": opts.apiKey, "content-type": "application/json" },
     body: JSON.stringify({
@@ -62,7 +73,7 @@ export async function pickTopics(opts: { apiKey: string; model: string; items: N
       generationConfig: { responseMimeType: "application/json", responseSchema: TOPICS_SCHEMA, temperature: 0.3 },
     }),
     signal: AbortSignal.timeout(40_000),
-  });
+  }));
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Gemini: HTTP ${res.status} ${data?.error?.message ?? ""}`);
   const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";

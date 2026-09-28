@@ -26,6 +26,7 @@ Telegram ─► POST /api/telegram-webhook (nagłówek X-Telegram-Bot-Api-Secret
 
 - „⏰” na początku tytułu wydarzenia = przypomnienie dokładnie o godzinie (bez 15-min wyprzedzenia) – `dueReminders()` w `lib/calendar.ts`.
 - Szybkość rozmowy: Gemini bez „myślenia” (`thinkingConfig.thinkingBudget: 0`; przy HTTP 400 ponowienie bez niego, zapamiętane w instancji), „pisze…” równolegle z Gemini, region funkcji `fra1` (Frankfurt), opcjonalny `GEMINI_CHAT_MODEL`. Każda wiadomość loguje linię `{"jarvis":"timing",…}` z czasami kroków (Vercel → Logs).
+- Przeciążenie Gemini (503/429/500): jedno ponowienie po ~1,5 s w rozmowie, researchu i TTS (`fetchRetry` – osobna kopia w każdym pliku `lib/`, bez importów między nimi). Gdy dalej 503/429 → „😵 Gemini jest teraz przeciążony” (`geminiErrorMessage`).
 - ID wydarzenia z Telegrama = `eventIdFor(update_id)` → ponowne doręczenie tej samej wiadomości nie tworzy duplikatu (409).
 
 - Okno czasu zamiast bazy: `tickWindow()` zaokrągla „teraz” do najbliższej 5-min granicy; okno `[granica, granica+5min)`. Opóźnienie crona ±2,5 min nie daje duplikatów ani pominięć. Przypomnienie przychodzi max 5 min przed czasem, nigdy po.

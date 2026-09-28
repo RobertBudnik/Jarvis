@@ -1,3 +1,4 @@
+process.env.GEMINI_RETRY_MS = "1";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spokenBrief, spokenReminder, cleanForSpeech, spokenTime } from "../lib/spoken.ts";
