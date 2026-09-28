@@ -11,6 +11,10 @@
 //   /api/tick?key=...&send=brief         – wyślij brief teraz
 //   /api/tick?key=...&send=research      – research teraz (&dry=1 = tylko podgląd)
 //   /api/tick?key=...&send=test          – testowa wiadomość (sprawdzenie bota)
+//   /api/tick?key=...&send=voice&voice=Kore – próbka głosu (głos opcjonalny, domyślnie TTS_VOICE)
+//
+// Brief i przypomnienia idą jako głosówka (Gemini TTS) z tekstem w podpisie.
+// Błąd TTS albo VOICE_MESSAGES=0 → zwykła wiadomość tekstowa.
 import { env, json } from "../lib/env.js";
 import { safeEqual } from "../lib/auth.js";
 import { gatherBrief } from "../lib/gather.js";
@@ -20,15 +24,46 @@ import { parseTag } from "../lib/reminders.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { pickTopics } from "../lib/gemini.js";
 import { briefMessage, reminderMessage, researchMessage } from "../lib/messages.js";
-import { sendTelegram } from "../lib/telegram.js";
+import { sendTelegram, sendVoice } from "../lib/telegram.js";
+import { spokenBrief, spokenReminder } from "../lib/spoken.js";
+import { synthesize } from "../lib/tts.js";
 
 function telegram(html: string, dry: boolean) {
   if (dry) return Promise.resolve({ dry: true, html });
   return sendTelegram({ token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID"), html }).then((id) => ({ sent: id }));
 }
 
+const voiceEnabled = () => process.env.VOICE_MESSAGES !== "0";
+
+/** Głosówka z tekstem w podpisie; przy błędzie TTS/sendVoice – zwykły tekst. */
+async function voiceOrText(html: string, spoken: string, dry: boolean, voice?: string) {
+  if (!voiceEnabled()) return { mode: "text", ...(await telegram(html, dry)) };
+  if (dry) return { mode: "voice", dry: true, html, spoken };
+  try {
+    const tts = await synthesize({
+      apiKey: env("GEMINI_API_KEY"),
+      text: spoken,
+      voice: voice || process.env.TTS_VOICE,
+      style: process.env.TTS_STYLE,
+      model: process.env.TTS_MODEL,
+    });
+    const sent = await sendVoice({ token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID"), mp3: tts.mp3, html, seconds: tts.seconds });
+    return { mode: "voice", via: tts.via, seconds: tts.seconds, sent };
+  } catch (e) {
+    console.error(e);
+    return { mode: "text", ttsError: String(e instanceof Error ? e.message : e), ...(await telegram(html, dry)) };
+  }
+}
+
 async function brief(now: Date, dry: boolean) {
-  return telegram(briefMessage(await gatherBrief(now)), dry);
+  const b = await gatherBrief(now);
+  return voiceOrText(briefMessage(b), spokenBrief(b), dry);
+}
+
+async function voiceSample(voice: string | null, dry: boolean) {
+  const name = (voice || process.env.TTS_VOICE || "Charon").replace(/[^A-Za-z-]/g, "").slice(0, 40) || "Charon";
+  const html = `🔊 Próbka głosu: <b>${name}</b>`;
+  return voiceOrText(html, "Dzień dobry, tu Jarvis. Tak brzmi mój głos. Jeśli Ci odpowiada, ustaw go w zmiennej TTS_VOICE.", dry, name);
 }
 
 async function research(now: Date, dry: boolean) {
@@ -67,7 +102,9 @@ async function reminders(w: { start: Date; end: Date }, dry: boolean) {
     }
   }
   const results = [];
-  for (const r of due) results.push({ ...r, ...(await telegram(reminderMessage(r.text, r.localTime, r.lead), dry)) });
+  for (const r of due) {
+    results.push({ ...r, ...(await voiceOrText(reminderMessage(r.text, r.localTime, r.lead), spokenReminder(r.text, r.localTime, r.lead), dry)) });
+  }
   return results;
 }
 
@@ -86,6 +123,7 @@ export async function GET(request: Request): Promise<Response> {
   const tasks: [string, () => Promise<unknown>][] = [];
   if (send === "test") tasks.push(["test", () => telegram("✅ Jarvis działa. Tu Twój bot.", dry)]);
   else if (send === "brief") tasks.push(["brief", () => brief(now, dry)]);
+  else if (send === "voice") tasks.push(["voice", () => voiceSample(q.get("voice"), dry)]);
   else if (send === "research") tasks.push(["research", () => research(now, dry)]);
   else {
     if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) tasks.push(["brief", () => brief(now, dry)]);
