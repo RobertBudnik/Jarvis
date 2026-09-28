@@ -9,7 +9,8 @@ Jesteś asystentem programistycznym przy projekcie Jarvis – osobistym agencie 
 3. Poniedziałkowy research o 8:00 (Telegram): 3 tematy do marki osobistej z AI i cyberbezpieczeństwa, z linkami. Źródła: RSS (BleepingComputer, The Hacker News, Sekurak, Hugging Face, MIT Tech Review AI, Google DeepMind) → Gemini wybiera tematy po numerach artykułów, link zawsze bierzemy z RSS (zero zmyślonych źródeł).
 4. Wiadomości głosowe (najnowsza zmiana): brief i przypomnienia jako głosówka Telegram + tekst w podpisie. Gemini TTS (`gemini-3.8-flash-tts`, endpoint `v1beta/interactions`) → WAV 24 kHz → MP3 (`@breezystack/lamejs`, czysty JS) → `sendVoice`. Błąd TTS → zwykły tekst.
 5. Rozmowa na Telegramie (webhook bota): tekst/głos → Gemini rozpoznaje intencję (przypomnienie, dopytanie o godzinę, plan dnia, brief, research, wolna rozmowa). Przypomnienie → wydarzenie „⏰ …” w głównym kalendarzu Google (konto serwisowe, JWT przez `node:crypto`) + przycisk „Cofnij”. Głos na głos, tekst na tekst. Bez pamięci – kontekst = wiadomość, na którą Robert odpowiada. Komendy bez AI: /plan, /jutro, /brief, /research, /help.
-6. Bez telefonów – Robert zdecydował: zostają głosówki. Bland AI świadomie nie jest zaimplementowany.
+6. Poranne czyszczenie czatu: zaraz po briefie usuwane jest wszystko sprzed briefu (zakres numerów wiadomości, `deleteMessages` po 100, fallback pojedynczo, limit 20 s) oprócz przypiętej wiadomości. Research (cron i na żądanie) jest automatycznie przypinany. Brak briefu = brak czyszczenia. `CLEANUP=0` wyłącza. `/help` = komendy, harmonogram, status konfiguracji.
+7. Bez telefonów – Robert zdecydował: zostają głosówki. Bland AI świadomie nie jest zaimplementowany.
 
 Wszystko na darmowych planach: Vercel Hobby, cron-job.org, Telegram Bot API, Gemini API (free tier), Open-Meteo. Bez bazy danych (Robert nie chce Supabase w tym projekcie – to osobny projekt, nie ruszać innych jego projektów).
 
@@ -17,7 +18,7 @@ Wszystko na darmowych planach: Vercel Hobby, cron-job.org, Telegram Bot API, Gem
 
 ```
 cron-job.org (co 5 min) ─► GET /api/tick?key=CRON_SECRET
-   ├─ BRIEF_TIME w oknie?        → brief (głosówka, fallback: tekst)
+   ├─ BRIEF_TIME w oknie?        → brief (głosówka, fallback: tekst) → czyszczenie czatu sprzed briefu
    ├─ wydarzenia za 15 min?      → przypomnienie (głosówka, fallback: tekst)
    └─ RESEARCH_DAY + RESEARCH_TIME → RSS + Gemini → Telegram (tekst)
 Telegram ─► POST /api/telegram-webhook (nagłówek X-Telegram-Bot-Api-Secret-Token) → Gemini → odpowiedź / Google Calendar
@@ -37,7 +38,7 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 - `api/tick.ts` – cron (brief, przypomnienia, research, testy `send=`, `send=setwebhook`).
 - `api/telegram-webhook.ts` – rozmowa z Jarvisem.
 - `api/_jarvis.ts` – wspólne kroki (głos/tekst, brief, research, plan); „_” = Vercel nie robi z tego endpointu.
-- `lib/`: `time`, `calendar`, `weather`, `gather` (zbiera brief), `messages` (HTML Telegram), `spoken` (tekst do czytania), `tts` (Gemini TTS + MP3), `telegram` (sendMessage/sendVoice), `news` (RSS), `gemini` (wybór tematów), `assistant` (update'y Telegrama, intencje, walidacja), `google` (Calendar API, konto serwisowe), `auth` (porównanie sekretów), `env`. Stara wersja płatna (Vapi + Twilio) została usunięta – jest w historii gita.
+- `lib/`: `time`, `calendar`, `weather`, `gather` (zbiera brief), `messages` (HTML Telegram), `spoken` (tekst do czytania), `tts` (Gemini TTS + MP3), `telegram` (sendMessage/sendVoice), `news` (RSS), `gemini` (wybór tematów), `assistant` (update'y Telegrama, intencje, walidacja), `google` (Calendar API, konto serwisowe), `cleanup` (zakres numerów do usunięcia), `auth` (porównanie sekretów), `env`. Stara wersja płatna (Vapi + Twilio) została usunięta – jest w historii gita.
 - `.env.example` – wszystkie zmienne z opisami (bez wartości).
 - `tests/*.test.ts` – `npm test` (node --experimental-strip-types), `npm run typecheck`.
 
@@ -53,7 +54,7 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 
 - Repo: `github.com/RobertBudnik/Jarvis` (prywatne). Vercel: projekt `jarvis-yr5y` (Root Directory `jarvis`), adres `https://jarvis-yr5y.vercel.app`. Drugi projekt `jarvis` (pusty Root Directory) to zbędny duplikat do usunięcia przez Roberta.
 - Zmiany idą przez PR (osobny PR i gałąź `claude/...` na każdą funkcję) → Robert merguje → Vercel buduje automatycznie.
-- Zmienne środowiskowe na Vercelu (wartości są TYLKO tam – nigdy nie wpisuj sekretów do repo ani do odpowiedzi): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CRON_SECRET`, `CALENDAR_ICS_URL`, `REMINDERS_ICS_URL` (oba = główny kalendarz), `GEMINI_API_KEY`, opcjonalnie `TTS_VOICE` (domyślnie Charon), `TTS_STYLE`, `VOICE_MESSAGES=0` (wyłącza głos), `REMINDER_LEAD_MINUTES` (15), `REMINDER_ALLDAY_TIME`, `BRIEF_TIME` (07:30), `RESEARCH_DAY` (1), `RESEARCH_TIME` (08:00), `NEWS_FEEDS`, `TTS_MODEL`, rozmowa: `TELEGRAM_WEBHOOK_SECRET`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CALENDAR_ID`. Pełna lista z opisami: `.env.example`.
+- Zmienne środowiskowe na Vercelu (wartości są TYLKO tam – nigdy nie wpisuj sekretów do repo ani do odpowiedzi): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CRON_SECRET`, `CALENDAR_ICS_URL`, `REMINDERS_ICS_URL` (oba = główny kalendarz), `GEMINI_API_KEY`, opcjonalnie `TTS_VOICE` (domyślnie Charon), `TTS_STYLE`, `VOICE_MESSAGES=0` (wyłącza głos), `REMINDER_LEAD_MINUTES` (15), `REMINDER_ALLDAY_TIME`, `BRIEF_TIME` (07:30), `RESEARCH_DAY` (1), `RESEARCH_TIME` (08:00), `NEWS_FEEDS`, `TTS_MODEL`, rozmowa: `TELEGRAM_WEBHOOK_SECRET`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CALENDAR_ID`; czyszczenie: `CLEANUP` (0 = wyłącz), `CLEANUP_DEPTH` (500). Pełna lista z opisami: `.env.example`.
 
 ## Testy na żywo (w przeglądarce, `KEY` = CRON_SECRET z Vercela)
 
@@ -62,12 +63,13 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 - `/api/tick?key=KEY&send=voice&voice=Kore` – próbka głosu
 - `/api/tick?key=KEY&send=research&dry=1` – podgląd researchu (sprawdź `articles` > 0)
 - `/api/tick?key=KEY&dry=1` – co wypada w bieżącym oknie
+- `/api/tick?key=KEY&send=cleanup` – wyczyść czat teraz (oprócz przypiętej)
 - `/api/tick?key=KEY&send=setwebhook` – jednorazowo podłącza webhook rozmowy; potem `/help` do bota
 
 ## Status weryfikacji
 
 - ✅ Na produkcji potwierdzone: wysyłka Telegram (test, brief), odczyt kalendarza (brief + przypomnienia bez błędów).
-- ⏳ Niezweryfikowane na żywo: głosówki (Gemini TTS przez `interactions` – format żądania niesprawdzony z dokumentacją; odpowiedź szukana odpornie w `findAudio`, fallback na `generateContent`, potem tekst; w odpowiedzi `/api/tick` pola `mode`, `via`, `ttsError`), czy Telegram pokazuje MP3 jako głosówkę, research (RSS + Gemini), przypomnienia przez cron-job.org, rozmowa (webhook, Gemini z audio OGG, zapis do Google Calendar – przetestowane tylko na mockach).
+- ⏳ Niezweryfikowane na żywo: głosówki (Gemini TTS przez `interactions` – format żądania niesprawdzony z dokumentacją; odpowiedź szukana odpornie w `findAudio`, fallback na `generateContent`, potem tekst; w odpowiedzi `/api/tick` pola `mode`, `via`, `ttsError`), czy Telegram pokazuje MP3 jako głosówkę, research (RSS + Gemini), przypomnienia przez cron-job.org, rozmowa (webhook, Gemini z audio OGG, zapis do Google Calendar), czyszczenie czatu i przypinanie (`deleteMessages` na nieistniejących numerach, pin w prywatnym czacie) – przetestowane tylko na mockach.
 - Do zrobienia przez Roberta: przetestować głosówki na produkcji (PR z głosówkami zmergowany), sprawdzić `GEMINI_API_KEY`, ustawić cron-job.org co 5 min na `/api/tick?key=...`, wybrać głos.
 - Bezpieczeństwo: token bota i CRON_SECRET padły w rozmowie na czacie – zasugeruj ich wymianę (BotFather `/revoke`, nowy losowy CRON_SECRET w Vercelu i cron-job.org).
 

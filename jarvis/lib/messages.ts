@@ -58,12 +58,56 @@ export function reminderSavedMessage(o: { dateLabel: string; time: string; text:
   return lines.join("\n");
 }
 
-export const HELP_MESSAGE = [
-  "🤖 <b>Jarvis</b> – napisz albo nagraj, np.:",
-  "• „przypomnij mi jutro o 10 o kolokwium”",
-  "• „co mam w piątek?”",
-  "• dowolne pytanie",
-  "",
-  "Komendy: /plan (dziś), /jutro, /brief, /research",
-  "Kontekst: użyj „Odpowiedz” na mojej wiadomości.",
-].join("\n");
+export interface HelpConfig {
+  voice: boolean; voiceName: string;
+  calendarRead: boolean; remindersRead: boolean; calendarWrite: boolean; gemini: boolean; cleanup: boolean;
+  briefTime: string; researchDay: number; researchTime: string; leadMinutes: number;
+}
+
+const DAYS_ACC = ["", "poniedziałki", "wtorki", "środy", "czwartki", "piątki", "soboty", "niedziele"];
+
+export function helpMessage(c: HelpConfig): string {
+  const ok = (b: boolean) => (b ? "✅" : "❌");
+  return [
+    "🤖 <b>Jarvis – pomoc</b>",
+    "",
+    "<b>Napisz albo nagraj</b>",
+    "• „przypomnij mi jutro o 10 o kolokwium” → zapis w kalendarzu + przycisk ↩️ Cofnij",
+    "• „co mam w piątek?” · „daj brief” · „daj tematy na posty”",
+    "• dowolne pytanie – na głos odpowiadam głosem, na tekst tekstem",
+    "• kontekst: użyj <b>Odpowiedz</b> na mojej wiadomości (np. gdy pytam „o której?”)",
+    "",
+    "<b>Komendy</b> (działają nawet bez Gemini)",
+    "/plan – plan na dziś · /jutro – plan na jutro",
+    "/brief – brief teraz · /research – tematy tygodnia · /help – ta pomoc",
+    "",
+    "<b>Harmonogram</b>",
+    `☀️ Brief: codziennie o ${esc(c.briefTime)}${c.cleanup ? " – i czyszczę czat: zostaje nowy brief i przypięty research" : ""}`,
+    `⏰ Przypomnienia: ${c.leadMinutes} min przed wydarzeniem; „⏰” na początku tytułu = dokładnie o czasie`,
+    `🧠 Research: ${DAYS_ACC[c.researchDay] ?? `dzień ${c.researchDay}`} o ${esc(c.researchTime)} (przypinam najnowszy)`,
+    ...(c.cleanup ? ["🧹 Czyszczenie: znika wszystko sprzed briefu oprócz przypiętej wiadomości (max 48 h wstecz)"] : []),
+    "",
+    "<b>Status</b>",
+    `${ok(c.voice)} Głosówki${c.voice ? ` (głos: ${esc(c.voiceName)})` : ""}`,
+    `${ok(c.calendarRead)} Kalendarz w briefie · ${ok(c.remindersRead)} przypomnienia`,
+    `${ok(c.calendarWrite)} Zapis przypomnień do kalendarza`,
+    `${ok(c.gemini)} Gemini (rozmowa, research, głos)`,
+    `${ok(c.cleanup)} Poranne czyszczenie czatu`,
+  ].join("\n");
+}
+
+export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpConfig {
+  return {
+    voice: e.VOICE_MESSAGES !== "0",
+    voiceName: e.TTS_VOICE || "Charon",
+    calendarRead: !!e.CALENDAR_ICS_URL,
+    remindersRead: !!e.REMINDERS_ICS_URL,
+    calendarWrite: !!e.GOOGLE_SERVICE_ACCOUNT_JSON && !!e.GOOGLE_CALENDAR_ID,
+    gemini: !!e.GEMINI_API_KEY,
+    cleanup: e.CLEANUP !== "0",
+    briefTime: e.BRIEF_TIME || "07:30",
+    researchDay: Number(e.RESEARCH_DAY || 1),
+    researchTime: e.RESEARCH_TIME || "08:00",
+    leadMinutes: Number(e.REMINDER_LEAD_MINUTES || 15),
+  };
+}

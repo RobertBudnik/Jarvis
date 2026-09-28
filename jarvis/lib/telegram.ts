@@ -38,6 +38,36 @@ export async function removeKeyboard(opts: { token: string; chatId: string; mess
   await api(opts.token, "editMessageReplyMarkup", { chat_id: opts.chatId, message_id: opts.messageId, reply_markup: { inline_keyboard: [] } });
 }
 
+/**
+ * Usuwa wiadomości (paczka ≤ 100). Bot może usuwać w prywatnym czacie swoje i Twoje wiadomości, max 48 h wstecz.
+ * Gdy deleteMessages odrzuci paczkę (np. przez nieistniejące numery), próbujemy po jednej i ignorujemy błędy.
+ */
+export async function deleteMessages(opts: { token: string; chatId: string; ids: number[] }): Promise<"batch" | "single"> {
+  if (!opts.ids.length) return "batch";
+  try {
+    await api(opts.token, "deleteMessages", { chat_id: opts.chatId, message_ids: opts.ids }, 15_000);
+    return "batch";
+  } catch {
+    // Po 10 naraz – żeby zmieścić się w limicie czasu funkcji.
+    for (let i = 0; i < opts.ids.length; i += 10) {
+      await Promise.all(opts.ids.slice(i, i + 10).map((id) =>
+        api(opts.token, "deleteMessage", { chat_id: opts.chatId, message_id: id }, 5_000).catch(() => undefined)));
+    }
+    return "single";
+  }
+}
+
+export async function getPinnedId(opts: { token: string; chatId: string }): Promise<number | null> {
+  const chat = await api(opts.token, "getChat", { chat_id: opts.chatId });
+  return chat?.pinned_message?.message_id ?? null;
+}
+
+/** Przypina wiadomość jako jedyną (poprzednie odpina), bez powiadomienia. */
+export async function pinOnly(opts: { token: string; chatId: string; messageId: number }): Promise<void> {
+  await api(opts.token, "unpinAllChatMessages", { chat_id: opts.chatId }).catch(() => undefined);
+  await api(opts.token, "pinChatMessage", { chat_id: opts.chatId, message_id: opts.messageId, disable_notification: true });
+}
+
 export async function answerCallback(opts: { token: string; callbackId: string; text?: string }): Promise<void> {
   await api(opts.token, "answerCallbackQuery", { callback_query_id: opts.callbackId, ...(opts.text ? { text: opts.text } : {}) });
 }

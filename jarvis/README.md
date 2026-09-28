@@ -13,7 +13,7 @@ Stack (wszystko free): Vercel Hobby · cron-job.org · Telegram Bot API · Googl
 
 ```
 cron-job.org (co 5 min) ─► /api/tick
-   ├─ czy teraz BRIEF_TIME?          → pogoda + kalendarz → głosówka (lub tekst) → Telegram
+   ├─ czy teraz BRIEF_TIME?          → pogoda + kalendarz → głosówka (lub tekst) → Telegram → czyszczenie czatu sprzed briefu
    ├─ wydarzenie za 15 min?          → kalendarz → głosówka (lub tekst) → Telegram
    ├─ wydarzenie z „⏰” teraz?        → przypomnienie dokładnie o czasie
    └─ poniedziałek, RESEARCH_TIME?   → RSS (6 źródeł) → Gemini wybiera 3 tematy → Telegram
@@ -50,6 +50,12 @@ Piszesz albo nagrywasz do bota:
 - dowolne pytanie → odpowiedź Gemini (bez pamięci; kontekstem jest wiadomość, na którą odpowiadasz przez **Odpowiedz**).
 
 Głosem odpowiada tylko na głos. Komendy bez AI (działają nawet przy awarii Gemini): `/plan`, `/jutro`, `/brief`, `/research`, `/help`.
+`/help` pokazuje komendy z przykładami, harmonogram i status konfiguracji (✅/❌, bez kluczy).
+
+**Poranne czyszczenie czatu:** zaraz po porannym briefie Jarvis usuwa z czatu wszystko sprzed briefu (Twoje wiadomości też),
+oprócz **przypiętej** wiadomości. Każdy research (poniedziałkowy i na żądanie) jest automatycznie przypinany, więc tematy tygodnia zostają.
+Chcesz coś zachować? Przypnij to ręcznie – ale uwaga: przypięta jest zawsze tylko jedna wiadomość, a kolejny research ją zastąpi.
+Telegram pozwala botom usuwać wiadomości tylko do 48 h wstecz. Wyłączenie: `CLEANUP=0`. Jeśli brief się nie wyśle, czat nie jest czyszczony.
 
 **⏰ na początku tytułu** = przypomnienie dokładnie o godzinie wydarzenia (zamiast 15 min przed). Działa też dla wydarzeń dodanych ręcznie.
 Uwaga: Google odświeża tajny adres iCal z opóźnieniem, więc przypomnienie na „za 10 minut” może nie dojść – Jarvis ostrzega w potwierdzeniu.
@@ -82,6 +88,7 @@ Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:
 | `ADRES/api/tick?key=SEKRET&send=voice&voice=Kore` | próbka głosu (nazwa głosu opcjonalna) |
 | `ADRES/api/tick?key=SEKRET&send=research&dry=1` | podgląd researchu (pokazuje JSON, nic nie wysyła) |
 | `ADRES/api/tick?key=SEKRET&send=research` | research teraz, na Telegram |
+| `ADRES/api/tick?key=SEKRET&send=cleanup` | wyczyść czat teraz (wysyła „🧹” i usuwa wszystko przed nim oprócz przypiętej) |
 | `ADRES/api/tick?key=SEKRET&send=setwebhook` | podłącza rozmowę z Jarvisem (jednorazowo) |
 | `ADRES/api/tick?key=SEKRET&dry=1` | co wypada w bieżącym oknie 5 min |
 
