@@ -175,6 +175,23 @@ export function replyMode(kind: Incoming["kind"]): "voice" | "text" {
 // i pamiętamy to do końca życia instancji funkcji. (Parametr niezweryfikowany z dokumentacją dla tego modelu.)
 let thinkingOffSupported = true;
 
+// Chwilowe przeciążenie/limit Google (503, 429, 500) → jedno ponowienie po ok. 1,5 s.
+// Timeoutów nie ponawiamy (limit czasu funkcji). GEMINI_RETRY_MS tylko do testów.
+const RETRY_STATUSES = new Set([429, 500, 503]);
+async function fetchRetry(make: () => Promise<Response>): Promise<Response> {
+  const res = await make();
+  if (!RETRY_STATUSES.has(res.status)) return res;
+  await res.body?.cancel().catch(() => undefined);
+  await new Promise((r) => setTimeout(r, Number(process.env.GEMINI_RETRY_MS ?? 1500)));
+  return make();
+}
+
+/** Błąd Gemini z kodem HTTP – webhook rozpoznaje po nim przeciążenie (503/429). */
+export class GeminiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.name = "GeminiError"; this.status = status; }
+}
+
 export function intentGenerationConfig(thinkingOff: boolean) {
   return {
     responseMimeType: "application/json",
@@ -192,12 +209,12 @@ export async function detectIntent(o: {
 }): Promise<Intent> {
   const parts: any[] = [{ text: o.prompt }];
   if (o.audio) parts.push({ inline_data: { mime_type: o.audio.mime, data: o.audio.base64 } });
-  const call = (thinkingOff: boolean) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
+  const call = (thinkingOff: boolean) => fetchRetry(() => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
     method: "POST",
     headers: { "x-goog-api-key": o.apiKey, "content-type": "application/json" },
     body: JSON.stringify({ contents: [{ parts }], generationConfig: intentGenerationConfig(thinkingOff) }),
     signal: AbortSignal.timeout(25_000),
-  });
+  }));
   let res = await call(thinkingOffSupported);
   let data: any = await res.json().catch(() => ({}));
   if (res.status === 400 && thinkingOffSupported) {
@@ -206,7 +223,7 @@ export async function detectIntent(o: {
     res = await call(false);
     data = await res.json().catch(() => ({}));
   }
-  if (!res.ok) throw new Error(`Gemini: HTTP ${res.status} ${data?.error?.message ?? ""}`.trim());
+  if (!res.ok) throw new GeminiError(res.status, `HTTP ${res.status} ${data?.error?.message ?? ""}`.trim());
   const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
   return parseIntent(text);
 }

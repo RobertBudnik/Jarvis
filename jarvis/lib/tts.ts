@@ -92,13 +92,24 @@ export function pcmToMp3(samples: Int16Array, rate: number, kbps = 48): Uint8Arr
   return out;
 }
 
+// Chwilowe przeciążenie/limit Google (503, 429, 500) → jedno ponowienie po ok. 1,5 s.
+// Timeoutów nie ponawiamy (limit czasu funkcji). GEMINI_RETRY_MS tylko do testów.
+const RETRY_STATUSES = new Set([429, 500, 503]);
+async function fetchRetry(make: () => Promise<Response>): Promise<Response> {
+  const res = await make();
+  if (!RETRY_STATUSES.has(res.status)) return res;
+  await res.body?.cancel().catch(() => undefined);
+  await new Promise((r) => setTimeout(r, Number(process.env.GEMINI_RETRY_MS ?? 1500)));
+  return make();
+}
+
 async function call(url: string, apiKey: string, body: unknown): Promise<{ data: string; mime: string }> {
-  const res = await fetch(url, {
+  const res = await fetchRetry(() => fetch(url, {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
-  });
+  }));
   const json: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`HTTP ${res.status} ${json?.error?.message ?? ""}`.trim());
   const audio = findAudio(json);

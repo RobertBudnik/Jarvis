@@ -13,7 +13,7 @@ import { checkWhen, detectIntent, intentPrompt, readUpdate, replyMode, type Inco
 import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
 import { EXACT_MARK } from "../lib/calendar.js";
-import { helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
+import { geminiErrorMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
 import { briefParts, chatModel, planFor, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
 
@@ -89,7 +89,7 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): P
     tm.gemini = Date.now() - t;
     tm.intent = "error";
     console.error(e);
-    return telegram(`⚠️ Nie udało mi się teraz zrozumieć wiadomości (Gemini: ${escapeHtml(e instanceof Error ? e.message : String(e)).slice(0, 200)}).\nKomendy działają zawsze: /plan, /jutro, /brief, /research`, false, { replyTo: inc.messageId });
+    return telegram(geminiErrorMessage(e), false, { replyTo: inc.messageId });
   }
 
   switch (intent.intent) {

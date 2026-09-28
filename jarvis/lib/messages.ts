@@ -116,3 +116,12 @@ export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpCo
 export function unknownCommandMessage(raw: string): string {
   return `❓ Nie znam komendy /${esc(raw.slice(0, 40))}.\nDostępne: /plan, /jutro, /brief, /research, /help`;
 }
+
+/** Odpowiedź, gdy Gemini zawiedzie. 503/429 (przeciążenie, limit) → ludzki komunikat zamiast surowego błędu. */
+export function geminiErrorMessage(e: unknown): string {
+  const status = (e as { status?: number } | null)?.status;
+  const commands = "Komendy działają zawsze: /plan, /jutro, /brief, /research";
+  if (status === 503 || status === 429) return `😵 Gemini jest teraz przeciążony – spróbuj za chwilę.\n${commands}`;
+  const detail = e instanceof Error ? e.message : String(e);
+  return `⚠️ Nie udało mi się teraz zrozumieć wiadomości (Gemini: ${esc(detail).slice(0, 200)}).\n${commands}`;
+}

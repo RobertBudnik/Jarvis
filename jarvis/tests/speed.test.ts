@@ -45,9 +45,9 @@ test("detectIntent: inne błędy nie są ponawiane w kółko", async () => {
   resetThinkingSupport();
   const orig = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = (async () => { calls++; return Response.json({ error: { message: "quota" } }, { status: 429 }); }) as typeof fetch;
+  globalThis.fetch = (async () => { calls++; return Response.json({ error: { message: "forbidden" } }, { status: 403 }); }) as typeof fetch;
   try {
-    await assert.rejects(detectIntent({ apiKey: "k", model: "m", prompt: "p" }), /HTTP 429 quota/);
+    await assert.rejects(detectIntent({ apiKey: "k", model: "m", prompt: "p" }), /HTTP 403 forbidden/);
     assert.equal(calls, 1);
   } finally { globalThis.fetch = orig; }
 });
