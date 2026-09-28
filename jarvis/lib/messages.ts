@@ -78,8 +78,9 @@ export function helpMessage(c: HelpConfig): string {
     "• kontekst: użyj <b>Odpowiedz</b> na mojej wiadomości (np. gdy pytam „o której?”)",
     "",
     "<b>Komendy</b> (działają nawet bez Gemini)",
-    "/plan – plan na dziś · /jutro – plan na jutro",
-    "/brief – brief teraz · /research – tematy tygodnia · /help – ta pomoc",
+    "/plan (/dziś) – plan na dziś · /jutro – plan na jutro",
+    "/brief – brief teraz · /research (/tematy) – tematy tygodnia · /help (/pomoc) – ta pomoc",
+    "Wpisz „/”, a Telegram pokaże menu komend.",
     "",
     "<b>Harmonogram</b>",
     `☀️ Brief: codziennie o ${esc(c.briefTime)}${c.cleanup ? " – i czyszczę czat: zostaje nowy brief i przypięty research" : ""}`,
@@ -110,4 +111,8 @@ export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpCo
     researchTime: e.RESEARCH_TIME || "08:00",
     leadMinutes: Number(e.REMINDER_LEAD_MINUTES || 15),
   };
+}
+
+export function unknownCommandMessage(raw: string): string {
+  return `❓ Nie znam komendy /${esc(raw.slice(0, 40))}.\nDostępne: /plan, /jutro, /brief, /research, /help`;
 }

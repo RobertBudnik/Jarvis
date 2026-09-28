@@ -49,7 +49,8 @@ Piszesz albo nagrywasz do bota:
 - „co mam jutro?” → plan dnia z kalendarza, „daj brief” → brief teraz,
 - dowolne pytanie → odpowiedź Gemini (bez pamięci; kontekstem jest wiadomość, na którą odpowiadasz przez **Odpowiedz**).
 
-Głosem odpowiada tylko na głos. Komendy bez AI (działają nawet przy awarii Gemini): `/plan`, `/jutro`, `/brief`, `/research`, `/help`.
+Głosem odpowiada tylko na głos. Komendy bez AI (działają nawet przy awarii Gemini): `/plan` (też `/dziś`, `/plan jutro`), `/jutro`, `/brief`,
+`/research` (też `/tematy`), `/help` (też `/pomoc`, `/start`). Po wpisaniu „/” Telegram pokazuje menu komend (ustawiane przez `send=setwebhook`).
 `/help` pokazuje komendy z przykładami, harmonogram i status konfiguracji (✅/❌, bez kluczy).
 
 **Poranne czyszczenie czatu:** zaraz po porannym briefie Jarvis usuwa z czatu wszystko sprzed briefu (Twoje wiadomości też),
@@ -89,7 +90,7 @@ Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:
 | `ADRES/api/tick?key=SEKRET&send=research&dry=1` | podgląd researchu (pokazuje JSON, nic nie wysyła) |
 | `ADRES/api/tick?key=SEKRET&send=research` | research teraz, na Telegram |
 | `ADRES/api/tick?key=SEKRET&send=cleanup` | wyczyść czat teraz (wysyła „🧹” i usuwa wszystko przed nim oprócz przypiętej) |
-| `ADRES/api/tick?key=SEKRET&send=setwebhook` | podłącza rozmowę z Jarvisem (jednorazowo) |
+| `ADRES/api/tick?key=SEKRET&send=setwebhook` | podłącza rozmowę z Jarvisem i menu komend (jednorazowo, po każdej zmianie tokenu) |
 | `ADRES/api/tick?key=SEKRET&dry=1` | co wypada w bieżącym oknie 5 min |
 
 ## Ograniczenia (świadome)

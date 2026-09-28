@@ -18,7 +18,7 @@ test("readUpdate: tylko czat Roberta, typy wiadomości", () => {
     reply_to_message: { caption: "O której mam przypomnieć?" } } }, ME);
   assert.deepEqual(voice, { kind: "voice", updateId: 3, messageId: 7, fileId: "F", duration: 4, context: "O której mam przypomnieć?" });
   assert.deepEqual(readUpdate({ update_id: 4, message: { message_id: 8, chat: { id: 12345 }, text: "/Jutro@JarvisBot" } }, ME),
-    { kind: "command", updateId: 4, messageId: 8, command: "jutro", args: "" });
+    { kind: "command", updateId: 4, messageId: 8, command: "jutro", raw: "Jutro", args: "" });
   assert.equal(readUpdate({ update_id: 5, message: { message_id: 9, chat: { id: 12345 }, sticker: {} } }, ME).kind, "ignore");
 });
 

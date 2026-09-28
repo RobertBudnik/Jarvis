@@ -3,10 +3,41 @@
 
 // ---------- update z Telegrama ----------
 
+export type Command = "plan" | "jutro" | "brief" | "research" | "help" | "unknown";
+
+/** Komendy w menu Telegrama (po wpisaniu „/”). Nazwy tylko a–z, 0–9, _ – wymóg Telegrama. */
+export const MENU_COMMANDS: { command: string; description: string }[] = [
+  { command: "plan", description: "Plan na dziś (też /dziś, „/plan jutro”)" },
+  { command: "jutro", description: "Plan na jutro" },
+  { command: "brief", description: "Brief teraz: pogoda + plan dnia" },
+  { command: "research", description: "Tematy tygodnia z AI i cyberbezpieczeństwa (też /tematy)" },
+  { command: "help", description: "Pomoc, harmonogram i status (też /pomoc)" },
+];
+
+const ALIASES: Record<string, Command> = {
+  plan: "plan", dzis: "plan", dzisiaj: "plan",
+  jutro: "jutro",
+  brief: "brief",
+  research: "research", tematy: "research",
+  help: "help", start: "help", pomoc: "help",
+};
+
+/** „Dziś” → „dzis”: małe litery, bez polskich znaków. */
+function fold(s: string): string {
+  return s.toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+/** Nazwa komendy (+ argumenty) → komenda Jarvisa. „/plan jutro” = /jutro. */
+export function resolveCommand(name: string, args: string): Command {
+  const cmd = ALIASES[fold(name)] ?? "unknown";
+  if (cmd === "plan" && /^jutro\b/.test(fold(args))) return "jutro";
+  return cmd;
+}
+
 export type Incoming =
   | { kind: "text"; updateId: number; messageId: number; text: string; context: string | null }
   | { kind: "voice"; updateId: number; messageId: number; fileId: string; duration: number; context: string | null }
-  | { kind: "command"; updateId: number; messageId: number; command: string; args: string }
+  | { kind: "command"; updateId: number; messageId: number; command: Command; raw: string; args: string }
   | { kind: "undo"; updateId: number; callbackId: string; messageId: number; eventId: string }
   | { kind: "ignore"; reason: string };
 
@@ -35,8 +66,11 @@ export function readUpdate(u: any, allowedChatId: string): Incoming {
   }
   const text = String(msg.text ?? "").trim();
   if (!text) return { kind: "ignore", reason: "wiadomość bez tekstu i głosu" };
-  const cmd = text.match(/^\/([a-z_]+)(?:@\w+)?\s*([\s\S]*)$/i);
-  if (cmd) return { kind: "command", updateId, messageId, command: cmd[1].toLowerCase(), args: cmd[2].trim() };
+  const cmd = text.match(/^\/([\p{L}\d_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/u);
+  if (cmd) {
+    const args = (cmd[2] ?? "").trim();
+    return { kind: "command", updateId, messageId, command: resolveCommand(cmd[1], args), raw: cmd[1], args };
+  }
   return { kind: "text", updateId, messageId, text, context };
 }
 
