@@ -3,6 +3,9 @@
   "functions": {
     "api/tick.ts": {
       "maxDuration": 60
+    },
+    "api/telegram-webhook.ts": {
+      "maxDuration": 60
     }
   }
 }

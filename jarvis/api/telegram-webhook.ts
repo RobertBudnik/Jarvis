@@ -1,0 +1,131 @@
+// Rozmowa z Jarvisem: Telegram wysyła tu każdą wiadomość do bota (webhook ustawiasz raz: /api/tick?key=...&send=setwebhook).
+//   • tekst / głosówka → Gemini rozpoznaje intencję: przypomnienie, dopytanie o godzinę, plan dnia, brief, research albo rozmowa,
+//   • przypomnienie → wydarzenie „⏰ …” w Google Calendar (konto serwisowe) + przycisk „Cofnij”,
+//   • komendy bez AI: /plan, /jutro, /brief, /research, /start, /help.
+// Głosem odpowiadamy tylko na głos. Odpowiadamy wyłącznie na czat TELEGRAM_CHAT_ID.
+// Zawsze zwracamy 200 (poza złym sekretem), żeby Telegram nie ponawiał w kółko tej samej wiadomości.
+import { env, json } from "../lib/env.js";
+import { safeEqual } from "../lib/auth.js";
+import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
+import { checkWhen, detectIntent, intentPrompt, readUpdate, replyMode, type Incoming, type Intent } from "../lib/assistant.js";
+import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
+import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
+import { EXACT_MARK } from "../lib/calendar.js";
+import { HELP_MESSAGE, reminderSavedMessage } from "../lib/messages.js";
+import { cleanForSpeech } from "../lib/spoken.js";
+import { briefParts, geminiModel, planFor, researchParts, telegram, voiceOrText } from "./_jarvis.js";
+
+const token = () => env("TELEGRAM_BOT_TOKEN");
+const chatId = () => env("TELEGRAM_CHAT_ID");
+
+const UNDO_LABEL = "↩️ Cofnij";
+const MAX_VOICE_SECONDS = 120;
+
+function tomorrow(today: string): string {
+  const [y, m, d] = today.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+/** Odpowiedź w tym samym trybie co wiadomość Roberta (głos na głos, tekst na tekst). */
+async function answer(html: string, mode: "voice" | "text", replyTo?: number, spoken?: string, keyboard?: InlineKeyboard) {
+  if (mode === "voice") return voiceOrText(html, spoken ?? cleanForSpeech(html), false, undefined, { replyTo, keyboard });
+  return telegram(html, false, { replyTo, keyboard });
+}
+
+async function handle(inc: Exclude<Incoming, { kind: "ignore" }>): Promise<unknown> {
+  const now = new Date();
+  const today = warsawDate(now);
+
+  if (inc.kind === "undo") {
+    const saRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON, calendarId = process.env.GOOGLE_CALENDAR_ID;
+    if (!saRaw || !calendarId) return answerCallback({ token: token(), callbackId: inc.callbackId, text: "Brak konfiguracji kalendarza" });
+    await deleteEvent({ sa: parseServiceAccount(saRaw), calendarId, id: inc.eventId });
+    await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Cofnięte" });
+    await removeKeyboard({ token: token(), chatId: chatId(), messageId: inc.messageId }).catch(() => undefined);
+    return telegram("↩️ Cofnięte – usunąłem to przypomnienie z kalendarza.", false, { replyTo: inc.messageId });
+  }
+
+  if (inc.kind === "command") {
+    switch (inc.command) {
+      case "plan": case "dzis": return telegram(await planFor(today), false, { replyTo: inc.messageId });
+      case "jutro": return telegram(await planFor(tomorrow(today)), false, { replyTo: inc.messageId });
+      case "brief": { const b = await briefParts(now); return telegram(b.html, false, { replyTo: inc.messageId }); }
+      case "research": {
+        await sendTyping({ token: token(), chatId: chatId() });
+        return telegram((await researchParts(now, today)).html, false, { replyTo: inc.messageId });
+      }
+      default: return telegram(HELP_MESSAGE, false, { replyTo: inc.messageId });
+    }
+  }
+
+  // Tekst albo głos → Gemini.
+  const mode = replyMode(inc.kind);
+  if (inc.kind === "voice" && inc.duration > MAX_VOICE_SECONDS) {
+    return answer(`⚠️ Nagranie jest za długie (max ${MAX_VOICE_SECONDS / 60} min). Spróbuj krócej.`, "text", inc.messageId);
+  }
+  await sendTyping({ token: token(), chatId: chatId(), action: mode === "voice" ? "record_voice" : "typing" });
+  const nowLabel = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" }).format(now);
+  const weekday = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "long" }).format(now);
+  const prompt = intentPrompt({ nowLabel, today, weekday, context: inc.context, text: inc.kind === "text" ? inc.text : null });
+  const audio = inc.kind === "voice" ? await downloadFile({ token: token(), fileId: inc.fileId }) : undefined;
+
+  let intent: Intent;
+  try {
+    intent = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: geminiModel(), prompt, audio });
+  } catch (e) {
+    console.error(e);
+    return telegram(`⚠️ Nie udało mi się teraz zrozumieć wiadomości (Gemini: ${escapeHtml(e instanceof Error ? e.message : String(e)).slice(0, 200)}).\nKomendy działają zawsze: /plan, /jutro, /brief, /research`, false, { replyTo: inc.messageId });
+  }
+
+  switch (intent.intent) {
+    case "reminder": {
+      const at = warsawToUtc(intent.date, intent.time);
+      const when = checkWhen(at, now);
+      if (!when.ok) return answer(`⚠️ ${escapeHtml(when.reason)}`, mode, inc.messageId);
+      const saRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON, calendarId = process.env.GOOGLE_CALENDAR_ID;
+      if (!saRaw || !calendarId) return answer("⚠️ Zapis do kalendarza nie jest skonfigurowany (GOOGLE_SERVICE_ACCOUNT_JSON, GOOGLE_CALENDAR_ID).", "text", inc.messageId);
+      const saved = await insertEvent({
+        sa: parseServiceAccount(saRaw), calendarId, id: eventIdFor(inc.updateId),
+        title: `${EXACT_MARK} ${intent.text}`, date: intent.date, time: intent.time,
+      });
+      const dateLabel = polishDateLabel(at);
+      const html = reminderSavedMessage({ dateLabel, time: intent.time, text: intent.text, soon: when.soon, duplicate: saved.duplicate });
+      const keyboard = { inline_keyboard: [[{ text: UNDO_LABEL, callback_data: `undo:${saved.id}` }]] };
+      const spoken = `Zapisane. ${dateLabel}, o ${intent.time.replace(/^0/, "")}: ${intent.text}.`;
+      return { saved, ...(await answer(html, mode, inc.messageId, spoken, keyboard)) };
+    }
+    case "ask_time": return answer(escapeHtml(intent.reply), mode, inc.messageId);
+    case "plan": {
+      const html = await planFor(intent.date);
+      return answer(html, mode, inc.messageId);
+    }
+    case "brief": {
+      const b = await briefParts(now);
+      return answer(b.html, mode, inc.messageId, b.spoken);
+    }
+    case "research": return telegram((await researchParts(now, today)).html, false, { replyTo: inc.messageId });
+    case "chat": return answer(escapeHtml(intent.reply), mode, inc.messageId);
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (!secret || !safeEqual(request.headers.get("x-telegram-bot-api-secret-token"), secret)) {
+    return json(401, { error: "unauthorized" });
+  }
+  const update = await request.json().catch(() => null);
+  const inc = readUpdate(update, env("TELEGRAM_CHAT_ID"));
+  if (inc.kind === "ignore") return json(200, { ignored: inc.reason });
+  try {
+    return json(200, { ok: true, kind: inc.kind, detail: await handle(inc) });
+  } catch (e) {
+    console.error(e);
+    const msg = e instanceof Error ? e.message : String(e);
+    if (inc.kind === "undo") {
+      await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Nie udało się cofnąć" }).catch(() => undefined);
+    } else {
+      await telegram(`⚠️ Coś poszło nie tak: ${escapeHtml(msg).slice(0, 300)}\nKomendy: /plan, /jutro, /brief, /research`, false, { replyTo: inc.messageId }).catch(() => undefined);
+    }
+    return json(200, { ok: false, kind: inc.kind, error: msg });
+  }
+}

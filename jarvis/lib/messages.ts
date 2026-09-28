@@ -44,3 +44,26 @@ export function researchMessage(topics: { title: string; angle: string; url: str
   if (failedSources.length) lines.push(`<i>Niedostępne źródła: ${esc(failedSources.join(", "))}</i>`);
   return lines.join("\n").trim();
 }
+
+export function planMessage(dateLabel: string, events: { time: string | null; title: string }[]): string {
+  if (!events.length) return `📅 <b>${esc(dateLabel)}</b>\nBrak wydarzeń w kalendarzu.`;
+  const lines = [`📅 <b>Plan: ${esc(dateLabel)}</b>`];
+  for (const e of events) lines.push(`• ${e.time ?? "cały dzień"} – ${esc(e.title)}`);
+  return lines.join("\n");
+}
+
+export function reminderSavedMessage(o: { dateLabel: string; time: string; text: string; soon: boolean; duplicate: boolean }): string {
+  const lines = [`✅ <b>Zapisane${o.duplicate ? " (już było)" : ""}:</b> ${esc(o.dateLabel)}, ${o.time}`, `⏰ ${esc(o.text)}`];
+  if (o.soon) lines.push("", "<i>Uwaga: Google odświeża kalendarz z opóźnieniem – przypomnienie za mniej niż godzinę może nie dojść.</i>");
+  return lines.join("\n");
+}
+
+export const HELP_MESSAGE = [
+  "🤖 <b>Jarvis</b> – napisz albo nagraj, np.:",
+  "• „przypomnij mi jutro o 10 o kolokwium”",
+  "• „co mam w piątek?”",
+  "• dowolne pytanie",
+  "",
+  "Komendy: /plan (dziś), /jutro, /brief, /research",
+  "Kontekst: użyj „Odpowiedz” na mojej wiadomości.",
+].join("\n");
