@@ -162,3 +162,46 @@ export async function fetchEvents(icsUrl: string, day: string): Promise<Calendar
   if (!res.ok) throw new Error(`Kalendarz: HTTP ${res.status}`);
   return eventsForDay(await res.text(), day);
 }
+
+/** Znacznik „⏰” na początku tytułu = przypomnienie dokładnie o godzinie wydarzenia (bez wyprzedzenia). */
+export const EXACT_MARK = "⏰";
+
+export function splitExactMark(title: string): { exact: boolean; text: string } {
+  const t = title.trim();
+  if (!t.startsWith(EXACT_MARK)) return { exact: false, text: t };
+  return { exact: true, text: t.slice(EXACT_MARK.length).replace(/^️/, "").trim() || "(bez tytułu)" };
+}
+
+export interface DueReminder { localTime: string; lead: number; text: string }
+
+/**
+ * Które przypomnienia wypadają w oknie crona `w`.
+ * Zwykłe wydarzenie: start w oknie przesuniętym o `leadMinutes`. Wydarzenie z „⏰”: start w samym oknie.
+ * Całodniowe: o `allDayTime` (null = pomijane). Funkcje czasu wstrzykiwane (lib/time.ts), żeby moduł nie miał zależności runtime.
+ */
+export function dueReminders(o: {
+  ics: string;
+  w: { start: Date; end: Date };
+  leadMinutes: number;
+  allDayTime: string | null;
+  toUtc: (date: string, time: string) => Date;
+  dateOf: (at: Date) => string;
+}): DueReminder[] {
+  const leadMs = o.leadMinutes * 60_000;
+  const shifted = { start: new Date(o.w.start.getTime() + leadMs), end: new Date(o.w.end.getTime() + leadMs) };
+  const inside = (at: Date, win: { start: Date; end: Date }) => at.getTime() >= win.start.getTime() && at.getTime() < win.end.getTime();
+  // Okna mogą przechodzić przez północ – sprawdzamy wszystkie dni, których dotykają.
+  const days = [...new Set([o.w.start, new Date(o.w.end.getTime() - 1), shifted.start, new Date(shifted.end.getTime() - 1)].map(o.dateOf))];
+  const due: DueReminder[] = [];
+  for (const day of days) {
+    for (const e of eventsForDay(o.ics, day)) {
+      const { exact, text } = splitExactMark(e.title);
+      if (e.time) {
+        if (inside(o.toUtc(day, e.time), exact ? o.w : shifted)) due.push({ localTime: e.time, lead: exact ? 0 : o.leadMinutes, text });
+      } else if (o.allDayTime && inside(o.toUtc(day, o.allDayTime), o.w)) {
+        due.push({ localTime: "cały dzień", lead: 0, text });
+      }
+    }
+  }
+  return due;
+}

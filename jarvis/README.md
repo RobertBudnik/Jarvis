@@ -4,6 +4,7 @@ Osobisty agent AI na Telegramie, **w 100% na darmowych planach**:
 - ☀️ **poranny brief** o 7:30: pogoda w Poznaniu + plan dnia z Twojego kalendarza,
 - ⏰ **przypomnienia** 15 min przed wydarzeniami z kalendarza Google,
 - 🔊 **głosówki**: brief i przypomnienia jako wiadomość głosowa (Gemini TTS) z tekstem w podpisie,
+- 💬 **rozmowa**: piszesz albo nagrywasz „przypomnij mi jutro o 10 o kolokwium”, „co mam w piątek?” albo dowolne pytanie,
 - 🧠 **co poniedziałek 3 tematy z AI i cyberbezpieczeństwa** do marki osobistej, z linkami do artykułów.
 
 Stack (wszystko free): Vercel Hobby · cron-job.org · Telegram Bot API · Google Calendar (iCal) · Open-Meteo · RSS + Gemini API (plan darmowy, także TTS) · lamejs (MP3, czysty JS).
@@ -14,7 +15,9 @@ Stack (wszystko free): Vercel Hobby · cron-job.org · Telegram Bot API · Googl
 cron-job.org (co 5 min) ─► /api/tick
    ├─ czy teraz BRIEF_TIME?          → pogoda + kalendarz → głosówka (lub tekst) → Telegram
    ├─ wydarzenie za 15 min?          → kalendarz → głosówka (lub tekst) → Telegram
+   ├─ wydarzenie z „⏰” teraz?        → przypomnienie dokładnie o czasie
    └─ poniedziałek, RESEARCH_TIME?   → RSS (6 źródeł) → Gemini wybiera 3 tematy → Telegram
+Telegram (Twoja wiadomość) ─► /api/telegram-webhook → Gemini → odpowiedź / wydarzenie w Google Calendar
 ```
 
 Bez bazy danych. Każde wywołanie obsługuje swoje 5-minutowe „okno” czasu, więc nic się nie dubluje.
@@ -38,6 +41,36 @@ Nie działa „drugi poniedziałek miesiąca” – takie wydarzenie jest pomija
 Google odświeża tajny adres iCal z opóźnieniem (zwykle kilka–kilkanaście minut, bywa dłużej),
 więc przypomnienie dodane „na za 5 minut” może nie zdążyć. Dodawaj z wyprzedzeniem.
 
+## Rozmowa z Jarvisem (Telegram)
+
+Piszesz albo nagrywasz do bota:
+- „przypomnij mi jutro o 10 o kolokwium” → wydarzenie **„⏰ Kolokwium”** w Twoim kalendarzu Google + przycisk **↩️ Cofnij**,
+- „przypomnij mi w piątek o projekcie” (bez godziny) → Jarvis dopyta „O której…?” – odpowiedz przez **Odpowiedz** na jego wiadomość,
+- „co mam jutro?” → plan dnia z kalendarza, „daj brief” → brief teraz,
+- dowolne pytanie → odpowiedź Gemini (bez pamięci; kontekstem jest wiadomość, na którą odpowiadasz przez **Odpowiedz**).
+
+Głosem odpowiada tylko na głos. Komendy bez AI (działają nawet przy awarii Gemini): `/plan`, `/jutro`, `/brief`, `/research`, `/help`.
+
+**⏰ na początku tytułu** = przypomnienie dokładnie o godzinie wydarzenia (zamiast 15 min przed). Działa też dla wydarzeń dodanych ręcznie.
+Uwaga: Google odświeża tajny adres iCal z opóźnieniem, więc przypomnienie na „za 10 minut” może nie dojść – Jarvis ostrzega w potwierdzeniu.
+
+### Konfiguracja (jednorazowo)
+
+1. **Google Cloud** (za darmo): [console.cloud.google.com](https://console.cloud.google.com) → nowy projekt → *APIs & Services → Library* → włącz **Google Calendar API**.
+2. *IAM & Admin → Service Accounts* → **Create service account** (bez ról) → wejdź w konto → *Keys → Add key → JSON* → pobierz plik.
+3. **Google Calendar** → ustawienia Twojego kalendarza → *Udostępnij określonym osobom* → dodaj `client_email` z pliku JSON
+   z uprawnieniem **„Wprowadzanie zmian w wydarzeniach”**.
+4. **Vercel → Environment Variables**:
+   - `GOOGLE_SERVICE_ACCOUNT_JSON` = cała treść pobranego pliku JSON,
+   - `GOOGLE_CALENDAR_ID` = ID kalendarza (dla głównego: Twój adres Gmail),
+   - `TELEGRAM_WEBHOOK_SECRET` = nowy losowy ciąg (litery, cyfry, `_`, `-`).
+   Potem **Redeploy**, żeby zmienne weszły.
+5. W przeglądarce: `ADRES/api/tick?key=SEKRET&send=setwebhook` – w odpowiedzi `info.url` powinien wskazywać `/api/telegram-webhook`.
+6. Napisz do bota `/help`.
+
+Klucz JSON daje dostęp do Twojego kalendarza – trzymaj go tylko w Vercelu. Wiadomości i nagrania trafiają do Gemini
+(plan darmowy – Google może ich używać do ulepszania modeli).
+
 ## Testy po wdrożeniu (w przeglądarce)
 
 Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:
@@ -49,6 +82,7 @@ Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:
 | `ADRES/api/tick?key=SEKRET&send=voice&voice=Kore` | próbka głosu (nazwa głosu opcjonalna) |
 | `ADRES/api/tick?key=SEKRET&send=research&dry=1` | podgląd researchu (pokazuje JSON, nic nie wysyła) |
 | `ADRES/api/tick?key=SEKRET&send=research` | research teraz, na Telegram |
+| `ADRES/api/tick?key=SEKRET&send=setwebhook` | podłącza rozmowę z Jarvisem (jednorazowo) |
 | `ADRES/api/tick?key=SEKRET&dry=1` | co wypada w bieżącym oknie 5 min |
 
 ## Ograniczenia (świadome)

@@ -6,22 +6,64 @@ export function escapeHtml(s: string): string {
 
 const MAX = 4096;
 
-export async function sendTelegram(opts: { token: string; chatId: string; html: string }): Promise<number> {
-  const text = opts.html.length > MAX ? opts.html.slice(0, MAX - 1) + "…" : opts.html;
-  const res = await fetch(`https://api.telegram.org/bot${opts.token}/sendMessage`, {
+export type InlineKeyboard = { inline_keyboard: { text: string; callback_data: string }[][] };
+
+async function api(token: string, method: string, body: unknown, timeoutMs = 10_000): Promise<any> {
+  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      chat_id: opts.chatId,
-      text,
-      parse_mode: "HTML",
-      link_preview_options: { is_disabled: true },
-    }),
-    signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data: any = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) throw new Error(`Telegram: HTTP ${res.status} ${data?.description ?? ""}`);
-  return data.result?.message_id;
+  if (!res.ok || !data.ok) throw new Error(`Telegram ${method}: HTTP ${res.status} ${data?.description ?? ""}`);
+  return data.result;
+}
+
+export async function sendTelegram(opts: { token: string; chatId: string; html: string; replyTo?: number; keyboard?: InlineKeyboard }): Promise<number> {
+  const text = opts.html.length > MAX ? opts.html.slice(0, MAX - 1) + "…" : opts.html;
+  const result = await api(opts.token, "sendMessage", {
+    chat_id: opts.chatId,
+    text,
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    ...(opts.replyTo ? { reply_parameters: { message_id: opts.replyTo, allow_sending_without_reply: true } } : {}),
+    ...(opts.keyboard ? { reply_markup: opts.keyboard } : {}),
+  });
+  return result?.message_id;
+}
+
+/** Usuwa przyciski spod wiadomości (działa też dla głosówek z podpisem). */
+export async function removeKeyboard(opts: { token: string; chatId: string; messageId: number }): Promise<void> {
+  await api(opts.token, "editMessageReplyMarkup", { chat_id: opts.chatId, message_id: opts.messageId, reply_markup: { inline_keyboard: [] } });
+}
+
+export async function answerCallback(opts: { token: string; callbackId: string; text?: string }): Promise<void> {
+  await api(opts.token, "answerCallbackQuery", { callback_query_id: opts.callbackId, ...(opts.text ? { text: opts.text } : {}) });
+}
+
+export async function sendTyping(opts: { token: string; chatId: string; action?: "typing" | "record_voice" }): Promise<void> {
+  await api(opts.token, "sendChatAction", { chat_id: opts.chatId, action: opts.action ?? "typing" }).catch(() => undefined);
+}
+
+/** Pobiera głosówkę (OGG/Opus) z serwerów Telegrama. */
+export async function downloadFile(opts: { token: string; fileId: string }): Promise<{ base64: string; mime: string }> {
+  const file = await api(opts.token, "getFile", { file_id: opts.fileId });
+  if (!file?.file_path) throw new Error("Telegram getFile: brak file_path");
+  const res = await fetch(`https://api.telegram.org/file/bot${opts.token}/${file.file_path}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`Telegram plik: HTTP ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { base64: buf.toString("base64"), mime: /\.(oga|ogg)$/i.test(file.file_path) || !/\./.test(file.file_path) ? "audio/ogg" : "audio/mpeg" };
+}
+
+export async function setWebhook(opts: { token: string; url: string; secret: string }): Promise<unknown> {
+  await api(opts.token, "setWebhook", {
+    url: opts.url,
+    secret_token: opts.secret,
+    allowed_updates: ["message", "callback_query"],
+    drop_pending_updates: true,
+  });
+  return api(opts.token, "getWebhookInfo", {});
 }
 
 const CAPTION_MAX = 1024;
@@ -30,12 +72,14 @@ const CAPTION_MAX = 1024;
  * Głosówka (MP3) z tekstem w podpisie. Telegram przyjmuje w sendVoice OGG/Opus, MP3 i M4A.
  * Podpis ma limit 1024 znaków – dłuższy tekst idzie osobną wiadomością zaraz po głosówce.
  */
-export async function sendVoice(opts: { token: string; chatId: string; mp3: Uint8Array; html: string; seconds?: number }): Promise<number> {
+export async function sendVoice(opts: { token: string; chatId: string; mp3: Uint8Array; html: string; seconds?: number; replyTo?: number; keyboard?: InlineKeyboard }): Promise<number> {
   const fitsCaption = opts.html.length <= CAPTION_MAX;
   const form = new FormData();
   form.set("chat_id", opts.chatId);
   form.set("voice", new Blob([new Uint8Array(opts.mp3)], { type: "audio/mpeg" }), "jarvis.mp3");
   if (opts.seconds) form.set("duration", String(opts.seconds));
+  if (opts.replyTo) form.set("reply_parameters", JSON.stringify({ message_id: opts.replyTo, allow_sending_without_reply: true }));
+  if (opts.keyboard && fitsCaption) form.set("reply_markup", JSON.stringify(opts.keyboard));
   if (fitsCaption) {
     form.set("caption", opts.html);
     form.set("parse_mode", "HTML");
@@ -47,6 +91,6 @@ export async function sendVoice(opts: { token: string; chatId: string; mp3: Uint
   });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(`Telegram sendVoice: HTTP ${res.status} ${data?.description ?? ""}`);
-  if (!fitsCaption) await sendTelegram({ token: opts.token, chatId: opts.chatId, html: opts.html });
+  if (!fitsCaption) await sendTelegram({ token: opts.token, chatId: opts.chatId, html: opts.html, keyboard: opts.keyboard });
   return data.result?.message_id;
 }

@@ -1,7 +1,8 @@
 // WERSJA DARMOWA. Wołane co 5 minut przez cron-job.org (darmowy).
 // Przy każdym wywołaniu sprawdza, czy w bieżącym 5-minutowym oknie wypada:
 //   • poranny brief (BRIEF_TIME),
-//   • przypomnienie REMINDER_LEAD_MINUTES (15) min przed wydarzeniem z kalendarza,
+//   • przypomnienie REMINDER_LEAD_MINUTES (15) min przed wydarzeniem z kalendarza
+//     (tytuł zaczynający się od „⏰” = przypomnienie dokładnie o godzinie wydarzenia),
 //   • poniedziałkowy research AI + cyberbezpieczeństwo (RESEARCH_DAY, RESEARCH_TIME),
 // i wysyła to na Telegram. Bez bazy danych: okno jest liczone z zegara, więc nic się nie dubluje.
 //
@@ -12,51 +13,22 @@
 //   /api/tick?key=...&send=research      – research teraz (&dry=1 = tylko podgląd)
 //   /api/tick?key=...&send=test          – testowa wiadomość (sprawdzenie bota)
 //   /api/tick?key=...&send=voice&voice=Kore – próbka głosu (głos opcjonalny, domyślnie TTS_VOICE)
+//   /api/tick?key=...&send=setwebhook    – jednorazowo: podłącz rozmowę z Jarvisem (Telegram → /api/telegram-webhook)
 //
 // Brief i przypomnienia idą jako głosówka (Gemini TTS) z tekstem w podpisie.
 // Błąd TTS albo VOICE_MESSAGES=0 → zwykła wiadomość tekstowa.
 import { env, json } from "../lib/env.js";
 import { safeEqual } from "../lib/auth.js";
-import { gatherBrief } from "../lib/gather.js";
 import { inWindow, tickWindow, warsawDate, warsawToUtc, warsawWeekday } from "../lib/time.js";
-import { eventsForDay } from "../lib/calendar.js";
-import { fetchNews, parseFeedList } from "../lib/news.js";
-import { pickTopics } from "../lib/gemini.js";
-import { briefMessage, reminderMessage, researchMessage } from "../lib/messages.js";
-import { sendTelegram, sendVoice } from "../lib/telegram.js";
-import { spokenBrief, spokenReminder } from "../lib/spoken.js";
-import { synthesize } from "../lib/tts.js";
-
-function telegram(html: string, dry: boolean) {
-  if (dry) return Promise.resolve({ dry: true, html });
-  return sendTelegram({ token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID"), html }).then((id) => ({ sent: id }));
-}
-
-const voiceEnabled = () => process.env.VOICE_MESSAGES !== "0";
-
-/** Głosówka z tekstem w podpisie; przy błędzie TTS/sendVoice – zwykły tekst. */
-async function voiceOrText(html: string, spoken: string, dry: boolean, voice?: string) {
-  if (!voiceEnabled()) return { mode: "text", ...(await telegram(html, dry)) };
-  if (dry) return { mode: "voice", dry: true, html, spoken };
-  try {
-    const tts = await synthesize({
-      apiKey: env("GEMINI_API_KEY"),
-      text: spoken,
-      voice: voice || process.env.TTS_VOICE,
-      style: process.env.TTS_STYLE,
-      model: process.env.TTS_MODEL,
-    });
-    const sent = await sendVoice({ token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID"), mp3: tts.mp3, html, seconds: tts.seconds });
-    return { mode: "voice", via: tts.via, seconds: tts.seconds, sent };
-  } catch (e) {
-    console.error(e);
-    return { mode: "text", ttsError: String(e instanceof Error ? e.message : e), ...(await telegram(html, dry)) };
-  }
-}
+import { dueReminders } from "../lib/calendar.js";
+import { reminderMessage } from "../lib/messages.js";
+import { setWebhook } from "../lib/telegram.js";
+import { spokenReminder } from "../lib/spoken.js";
+import { briefParts, researchParts, telegram, voiceOrText } from "./_jarvis.js";
 
 async function brief(now: Date, dry: boolean) {
-  const b = await gatherBrief(now);
-  return voiceOrText(briefMessage(b), spokenBrief(b), dry);
+  const b = await briefParts(now);
+  return voiceOrText(b.html, b.spoken, dry);
 }
 
 async function voiceSample(voice: string | null, dry: boolean) {
@@ -66,14 +38,15 @@ async function voiceSample(voice: string | null, dry: boolean) {
 }
 
 async function research(now: Date, dry: boolean) {
-  const { items, failed } = await fetchNews(parseFeedList(process.env.NEWS_FEEDS), now);
-  const topics = await pickTopics({
-    apiKey: env("GEMINI_API_KEY"),
-    model: env("GEMINI_MODEL", "gemini-3.5-flash"),
-    items,
-    today: warsawDate(now),
-  });
-  return { articles: items.length, topics, ...(await telegram(researchMessage(topics, failed), dry)) };
+  const r = await researchParts(now, warsawDate(now));
+  return { articles: r.articles, topics: r.topics, ...(await telegram(r.html, dry)) };
+}
+
+/** Jednorazowa rejestracja webhooka rozmowy: Telegram → /api/telegram-webhook. */
+async function registerWebhook(origin: string, dry: boolean) {
+  const url = `${origin}/api/telegram-webhook`;
+  if (dry) return { dry: true, url };
+  return { url, info: await setWebhook({ token: env("TELEGRAM_BOT_TOKEN"), url, secret: env("TELEGRAM_WEBHOOK_SECRET") }) };
 }
 
 async function reminders(w: { start: Date; end: Date }, dry: boolean) {
@@ -82,24 +55,16 @@ async function reminders(w: { start: Date; end: Date }, dry: boolean) {
   const res = await fetch(icsUrl, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`Kalendarz: HTTP ${res.status}`);
   const ics = await res.text();
-  // Ile minut przed wydarzeniem przypominać (domyślnie 15).
-  const leadMs = Number(env("REMINDER_LEAD_MINUTES", "15")) * 60_000;
-  // Wydarzenia całodniowe: przypomnienie o tej godzinie; puste = pomijaj (np. święta, urodziny).
-  const allDay = process.env.REMINDER_ALLDAY_TIME?.trim() || null;
-  // Szukamy wydarzeń, których START wypada w oknie przesuniętym o czas wyprzedzenia.
-  // Okno może przechodzić przez północ – sprawdzamy oba dni.
-  const shifted = { start: new Date(w.start.getTime() + leadMs), end: new Date(w.end.getTime() + leadMs) };
-  const days = [...new Set([warsawDate(shifted.start), warsawDate(new Date(shifted.end.getTime() - 1))])];
-  const due = [];
-  for (const day of days) {
-    for (const e of eventsForDay(ics, day)) {
-      if (e.time) {
-        if (inWindow(warsawToUtc(day, e.time), shifted)) due.push({ localTime: e.time, lead: leadMs / 60_000, text: e.title });
-      } else if (allDay && inWindow(warsawToUtc(day, allDay), w)) {
-        due.push({ localTime: "cały dzień", lead: 0, text: e.title });
-      }
-    }
-  }
+  // Ile minut przed wydarzeniem przypominać (domyślnie 15); „⏰” na początku tytułu = dokładnie o czasie.
+  // Wydarzenia całodniowe: przypomnienie o REMINDER_ALLDAY_TIME; puste = pomijaj (np. święta, urodziny).
+  const due = dueReminders({
+    ics,
+    w,
+    leadMinutes: Number(env("REMINDER_LEAD_MINUTES", "15")),
+    allDayTime: process.env.REMINDER_ALLDAY_TIME?.trim() || null,
+    toUtc: warsawToUtc,
+    dateOf: warsawDate,
+  });
   const results = [];
   for (const r of due) {
     results.push({ ...r, ...(await voiceOrText(reminderMessage(r.text, r.localTime, r.lead), spokenReminder(r.text, r.localTime, r.lead), dry)) });
@@ -124,6 +89,7 @@ export async function GET(request: Request): Promise<Response> {
   else if (send === "brief") tasks.push(["brief", () => brief(now, dry)]);
   else if (send === "voice") tasks.push(["voice", () => voiceSample(q.get("voice"), dry)]);
   else if (send === "research") tasks.push(["research", () => research(now, dry)]);
+  else if (send === "setwebhook") tasks.push(["setwebhook", () => registerWebhook(new URL(request.url).origin, dry)]);
   else {
     if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) tasks.push(["brief", () => brief(now, dry)]);
     tasks.push(["reminders", () => reminders(w, dry)]);
