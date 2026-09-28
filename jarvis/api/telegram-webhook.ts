@@ -15,7 +15,7 @@ import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, t
 import { EXACT_MARK } from "../lib/calendar.js";
 import { helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
-import { briefParts, geminiModel, planFor, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
+import { briefParts, chatModel, planFor, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
 
 const token = () => env("TELEGRAM_BOT_TOKEN");
 const chatId = () => env("TELEGRAM_CHAT_ID");
@@ -34,7 +34,10 @@ async function answer(html: string, mode: "voice" | "text", replyTo?: number, sp
   return telegram(html, false, { replyTo, keyboard });
 }
 
-async function handle(inc: Exclude<Incoming, { kind: "ignore" }>): Promise<unknown> {
+/** Czasy kroków jednej wiadomości (ms) – trafiają jedną linią do logów Vercela. */
+type Timing = Record<string, string | number>;
+
+async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): Promise<unknown> {
   const now = new Date();
   const today = warsawDate(now);
 
@@ -66,16 +69,25 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>): Promise<unkno
   if (inc.kind === "voice" && inc.duration > MAX_VOICE_SECONDS) {
     return answer(`⚠️ Nagranie jest za długie (max ${MAX_VOICE_SECONDS / 60} min). Spróbuj krócej.`, "text", inc.messageId);
   }
-  await sendTyping({ token: token(), chatId: chatId(), action: mode === "voice" ? "record_voice" : "typing" });
+  // „pisze…” wysyłamy równolegle z pracą (bez czekania) – sendTyping nigdy nie rzuca błędem.
+  const typing = sendTyping({ token: token(), chatId: chatId(), action: mode === "voice" ? "record_voice" : "typing" });
   const nowLabel = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" }).format(now);
   const weekday = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "long" }).format(now);
   const prompt = intentPrompt({ nowLabel, today, weekday, context: inc.context, text: inc.kind === "text" ? inc.text : null });
+  let t = Date.now();
   const audio = inc.kind === "voice" ? await downloadFile({ token: token(), fileId: inc.fileId }) : undefined;
+  if (audio) tm.download = Date.now() - t;
 
   let intent: Intent;
+  t = Date.now();
   try {
-    intent = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: geminiModel(), prompt, audio });
+    intent = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt, audio });
+    tm.gemini = Date.now() - t;
+    tm.intent = intent.intent;
+    await typing;
   } catch (e) {
+    tm.gemini = Date.now() - t;
+    tm.intent = "error";
     console.error(e);
     return telegram(`⚠️ Nie udało mi się teraz zrozumieć wiadomości (Gemini: ${escapeHtml(e instanceof Error ? e.message : String(e)).slice(0, 200)}).\nKomendy działają zawsze: /plan, /jutro, /brief, /research`, false, { replyTo: inc.messageId });
   }
@@ -119,9 +131,12 @@ export async function POST(request: Request): Promise<Response> {
   const update = await request.json().catch(() => null);
   const inc = readUpdate(update, env("TELEGRAM_CHAT_ID"));
   if (inc.kind === "ignore") return json(200, { ignored: inc.reason });
+  const started = Date.now();
+  const tm: Timing = { jarvis: "timing", kind: inc.kind };
   try {
-    return json(200, { ok: true, kind: inc.kind, detail: await handle(inc) });
+    return json(200, { ok: true, kind: inc.kind, detail: await handle(inc, tm) });
   } catch (e) {
+    tm.error = 1;
     console.error(e);
     const msg = e instanceof Error ? e.message : String(e);
     if (inc.kind === "undo") {
@@ -130,5 +145,8 @@ export async function POST(request: Request): Promise<Response> {
       await telegram(`⚠️ Coś poszło nie tak: ${escapeHtml(msg).slice(0, 300)}\nKomendy: /plan, /jutro, /brief, /research`, false, { replyTo: inc.messageId }).catch(() => undefined);
     }
     return json(200, { ok: false, kind: inc.kind, error: msg });
+  } finally {
+    tm.total = Date.now() - started;
+    console.log(JSON.stringify(tm));
   }
 }

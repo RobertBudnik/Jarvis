@@ -58,6 +58,9 @@ oprócz **przypiętej** wiadomości. Każdy research (poniedziałkowy i na żąd
 Chcesz coś zachować? Przypnij to ręcznie – ale uwaga: przypięta jest zawsze tylko jedna wiadomość, a kolejny research ją zastąpi.
 Telegram pozwala botom usuwać wiadomości tylko do 48 h wstecz. Wyłączenie: `CLEANUP=0`. Jeśli brief się nie wyśle, czat nie jest czyszczony.
 
+**Szybkość:** czasy każdej wiadomości są w logach Vercela (projekt → Logs, szukaj `"jarvis":"timing"`): `gemini` = czekanie na model,
+`total` = cała odpowiedź. Jeśli rozmowa jest wolna, można ustawić lżejszy model tylko do rozmowy w `GEMINI_CHAT_MODEL`.
+
 **⏰ na początku tytułu** = przypomnienie dokładnie o godzinie wydarzenia (zamiast 15 min przed). Działa też dla wydarzeń dodanych ręcznie.
 Uwaga: Google odświeża tajny adres iCal z opóźnieniem, więc przypomnienie na „za 10 minut” może nie dojść – Jarvis ostrzega w potwierdzeniu.
 
