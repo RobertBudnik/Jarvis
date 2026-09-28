@@ -30,8 +30,7 @@ cron-job.org (co 5 min) ─► GET /api/tick?key=CRON_SECRET
 Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directory = `jarvis`). Ścieżki poniżej są względem `jarvis/`.
 
 - `api/tick.ts` – główny endpoint (brief, przypomnienia, research, testy `send=`).
-- `api/daily.ts`, `api/vapi-webhook.ts` – stara wersja (Vapi + Twilio SMS), nieużywana; można usunąć za zgodą Roberta.
-- `lib/`: `time`, `calendar`, `weather`, `gather` (zbiera brief), `messages` (HTML Telegram), `spoken` (tekst do czytania), `tts` (Gemini TTS + MP3), `telegram` (sendMessage/sendVoice), `news` (RSS), `gemini` (wybór tematów), `brief`/`reminders`/`vapi`/`twilio`/`research` (częściowo z wersji płatnej).
+- `lib/`: `time`, `calendar`, `weather`, `gather` (zbiera brief), `messages` (HTML Telegram), `spoken` (tekst do czytania), `tts` (Gemini TTS + MP3), `telegram` (sendMessage/sendVoice), `news` (RSS), `gemini` (wybór tematów), `auth` (porównanie sekretów), `env`. Stara wersja płatna (Vapi + Twilio) została usunięta – jest w historii gita.
 - `.env.example` – wszystkie zmienne z opisami (bez wartości).
 - `tests/*.test.ts` – `npm test` (node --experimental-strip-types), `npm run typecheck`.
 
@@ -45,8 +44,8 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 
 ## Wdrożenie
 
-- Repo: `github.com/RobertBudnik/Jarvis` (prywatne). Vercel: projekt `jarvis`, adres `https://jarvis-yr5y.vercel.app`.
-- Robert wgrywa pliki ręcznie przez GitHub (Upload files) → Vercel buduje automatycznie.
+- Repo: `github.com/RobertBudnik/Jarvis` (prywatne). Vercel: projekt `jarvis-yr5y` (Root Directory `jarvis`), adres `https://jarvis-yr5y.vercel.app`. Drugi projekt `jarvis` (pusty Root Directory) to zbędny duplikat do usunięcia przez Roberta.
+- Zmiany idą przez PR (osobny PR i gałąź `claude/...` na każdą funkcję) → Robert merguje → Vercel buduje automatycznie.
 - Zmienne środowiskowe na Vercelu (wartości są TYLKO tam – nigdy nie wpisuj sekretów do repo ani do odpowiedzi): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CRON_SECRET`, `CALENDAR_ICS_URL`, `REMINDERS_ICS_URL` (oba = główny kalendarz), `GEMINI_API_KEY`, opcjonalnie `TTS_VOICE` (domyślnie Charon), `TTS_STYLE`, `VOICE_MESSAGES=0` (wyłącza głos), `REMINDER_LEAD_MINUTES` (15), `REMINDER_ALLDAY_TIME`, `BRIEF_TIME` (07:30), `RESEARCH_DAY` (1), `RESEARCH_TIME` (08:00), `NEWS_FEEDS`, `TTS_MODEL`. Pełna lista z opisami: `.env.example`.
 
 ## Testy na żywo (w przeglądarce, `KEY` = CRON_SECRET z Vercela)
@@ -61,7 +60,7 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 
 - ✅ Na produkcji potwierdzone: wysyłka Telegram (test, brief), odczyt kalendarza (brief + przypomnienia bez błędów).
 - ⏳ Niezweryfikowane na żywo: głosówki (Gemini TTS przez `interactions` – format żądania niesprawdzony z dokumentacją; odpowiedź szukana odpornie w `findAudio`, fallback na `generateContent`, potem tekst; w odpowiedzi `/api/tick` pola `mode`, `via`, `ttsError`), czy Telegram pokazuje MP3 jako głosówkę, research (RSS + Gemini), przypomnienia przez cron-job.org.
-- Do zrobienia przez Roberta: zmergować PR z głosówkami (m.in. `package.json` z lamejs), dodać `GEMINI_API_KEY`, ustawić cron-job.org co 5 min na `/api/tick?key=...`, wybrać głos.
+- Do zrobienia przez Roberta: przetestować głosówki na produkcji (PR z głosówkami zmergowany), sprawdzić `GEMINI_API_KEY`, ustawić cron-job.org co 5 min na `/api/tick?key=...`, wybrać głos.
 - Bezpieczeństwo: token bota i CRON_SECRET padły w rozmowie na czacie – zasugeruj ich wymianę (BotFather `/revoke`, nowy losowy CRON_SECRET w Vercelu i cron-job.org).
 
 ## Pomysły na dalszy rozwój (tylko za zgodą)
