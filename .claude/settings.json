@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'Przypomnienie (projekt Jarvis): zanim wykonasz to zadanie, użyj skilla zapytaj-najpierw – pytania przez AskUserQuestion, plan, wyraźna akceptacja Roberta. Bez akceptacji nie zmieniaj plików, nie commituj i nie pushuj.'"
+          }
+        ]
+      }
+    ]
+  }
+}

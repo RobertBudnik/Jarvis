@@ -2,7 +2,7 @@
   "name": "jarvis",
   "version": "0.1.0",
   "private": true,
-  "description": "Jarvis – asystent, który dzwoni z briefem i wysyła SMS, gdy nie odbierzesz",
+  "description": "Jarvis – osobisty agent AI na Telegramie: brief, przypomnienia i research, z głosówkami",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -14,5 +14,8 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "@breezystack/lamejs": "^1.2.7"
   }
 }
