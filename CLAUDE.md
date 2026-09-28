@@ -25,6 +25,7 @@ Telegram ─► POST /api/telegram-webhook (nagłówek X-Telegram-Bot-Api-Secret
 ```
 
 - „⏰” na początku tytułu wydarzenia = przypomnienie dokładnie o godzinie (bez 15-min wyprzedzenia) – `dueReminders()` w `lib/calendar.ts`.
+- Szybkość rozmowy: Gemini bez „myślenia” (`thinkingConfig.thinkingBudget: 0`; przy HTTP 400 ponowienie bez niego, zapamiętane w instancji), „pisze…” równolegle z Gemini, region funkcji `fra1` (Frankfurt), opcjonalny `GEMINI_CHAT_MODEL`. Każda wiadomość loguje linię `{"jarvis":"timing",…}` z czasami kroków (Vercel → Logs).
 - ID wydarzenia z Telegrama = `eventIdFor(update_id)` → ponowne doręczenie tej samej wiadomości nie tworzy duplikatu (409).
 
 - Okno czasu zamiast bazy: `tickWindow()` zaokrągla „teraz” do najbliższej 5-min granicy; okno `[granica, granica+5min)`. Opóźnienie crona ±2,5 min nie daje duplikatów ani pominięć. Przypomnienie przychodzi max 5 min przed czasem, nigdy po.
@@ -54,7 +55,7 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 
 - Repo: `github.com/RobertBudnik/Jarvis` (prywatne). Vercel: projekt `jarvis-yr5y` (Root Directory `jarvis`), adres `https://jarvis-yr5y.vercel.app`. Drugi projekt `jarvis` (pusty Root Directory) to zbędny duplikat do usunięcia przez Roberta.
 - Zmiany idą przez PR (osobny PR i gałąź `claude/...` na każdą funkcję) → Robert merguje → Vercel buduje automatycznie.
-- Zmienne środowiskowe na Vercelu (wartości są TYLKO tam – nigdy nie wpisuj sekretów do repo ani do odpowiedzi): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CRON_SECRET`, `CALENDAR_ICS_URL`, `REMINDERS_ICS_URL` (oba = główny kalendarz), `GEMINI_API_KEY`, opcjonalnie `TTS_VOICE` (domyślnie Charon), `TTS_STYLE`, `VOICE_MESSAGES=0` (wyłącza głos), `REMINDER_LEAD_MINUTES` (15), `REMINDER_ALLDAY_TIME`, `BRIEF_TIME` (07:30), `RESEARCH_DAY` (1), `RESEARCH_TIME` (08:00), `NEWS_FEEDS`, `TTS_MODEL`, rozmowa: `TELEGRAM_WEBHOOK_SECRET`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CALENDAR_ID`; czyszczenie: `CLEANUP` (0 = wyłącz), `CLEANUP_DEPTH` (500). Pełna lista z opisami: `.env.example`.
+- Zmienne środowiskowe na Vercelu (wartości są TYLKO tam – nigdy nie wpisuj sekretów do repo ani do odpowiedzi): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CRON_SECRET`, `CALENDAR_ICS_URL`, `REMINDERS_ICS_URL` (oba = główny kalendarz), `GEMINI_API_KEY`, opcjonalnie `TTS_VOICE` (domyślnie Charon), `TTS_STYLE`, `VOICE_MESSAGES=0` (wyłącza głos), `REMINDER_LEAD_MINUTES` (15), `REMINDER_ALLDAY_TIME`, `BRIEF_TIME` (07:30), `RESEARCH_DAY` (1), `RESEARCH_TIME` (08:00), `NEWS_FEEDS`, `TTS_MODEL`, `GEMINI_CHAT_MODEL`, rozmowa: `TELEGRAM_WEBHOOK_SECRET`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_CALENDAR_ID`; czyszczenie: `CLEANUP` (0 = wyłącz), `CLEANUP_DEPTH` (500). Pełna lista z opisami: `.env.example`.
 
 ## Testy na żywo (w przeglądarce, `KEY` = CRON_SECRET z Vercela)
 

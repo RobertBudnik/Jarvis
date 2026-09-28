@@ -170,21 +170,42 @@ export function replyMode(kind: Incoming["kind"]): "voice" | "text" {
   return kind === "voice" ? "voice" : "text";
 }
 
+// Modele Flash domyślnie „myślą” przed odpowiedzią – to najdłuższa część czekania, a do rozpoznania
+// intencji niepotrzebna. Wyłączamy to; jeśli model odrzuci parametr (HTTP 400), ponawiamy bez niego
+// i pamiętamy to do końca życia instancji funkcji. (Parametr niezweryfikowany z dokumentacją dla tego modelu.)
+let thinkingOffSupported = true;
+
+export function intentGenerationConfig(thinkingOff: boolean) {
+  return {
+    responseMimeType: "application/json",
+    responseSchema: INTENT_SCHEMA,
+    temperature: 0.4,
+    ...(thinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+  };
+}
+
+/** Tylko do testów. */
+export function resetThinkingSupport(): void { thinkingOffSupported = true; }
+
 export async function detectIntent(o: {
   apiKey: string; model: string; prompt: string; audio?: { base64: string; mime: string };
 }): Promise<Intent> {
   const parts: any[] = [{ text: o.prompt }];
   if (o.audio) parts.push({ inline_data: { mime_type: o.audio.mime, data: o.audio.base64 } });
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
+  const call = (thinkingOff: boolean) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
     method: "POST",
     headers: { "x-goog-api-key": o.apiKey, "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: { responseMimeType: "application/json", responseSchema: INTENT_SCHEMA, temperature: 0.4 },
-    }),
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: intentGenerationConfig(thinkingOff) }),
     signal: AbortSignal.timeout(25_000),
   });
-  const data: any = await res.json().catch(() => ({}));
+  let res = await call(thinkingOffSupported);
+  let data: any = await res.json().catch(() => ({}));
+  if (res.status === 400 && thinkingOffSupported) {
+    console.warn("Gemini odrzucił thinkingConfig – ponawiam bez niego:", data?.error?.message);
+    thinkingOffSupported = false;
+    res = await call(false);
+    data = await res.json().catch(() => ({}));
+  }
   if (!res.ok) throw new Error(`Gemini: HTTP ${res.status} ${data?.error?.message ?? ""}`.trim());
   const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
   return parseIntent(text);

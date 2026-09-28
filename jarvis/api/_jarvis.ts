@@ -13,6 +13,8 @@ import { spokenBrief } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
 
 export const geminiModel = () => env("GEMINI_MODEL", "gemini-3.5-flash");
+/** Model do rozmowy (może być szybszy/lżejszy niż do researchu); domyślnie ten sam co GEMINI_MODEL. */
+export const chatModel = () => process.env.GEMINI_CHAT_MODEL?.trim() || geminiModel();
 
 type Extra = { replyTo?: number; keyboard?: InlineKeyboard };
 
