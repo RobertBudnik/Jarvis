@@ -7,7 +7,8 @@ import { polishDateLabel, warsawToUtc } from "../lib/time.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { pickTopics } from "../lib/gemini.js";
 import { briefMessage, planMessage, researchMessage } from "../lib/messages.js";
-import { sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
+import { deleteMessages, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
+import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
 
@@ -59,4 +60,33 @@ export async function planFor(date: string): Promise<string> {
   if (!icsUrl) return "📅 Kalendarz nie jest podłączony (brak CALENDAR_ICS_URL).";
   const events = await fetchEvents(icsUrl, date);
   return planMessage(polishDateLabel(warsawToUtc(date, "12:00")), events);
+}
+
+/** Research z przypięciem (najnowszy research zawsze przypięty – czyszczenie go omija). */
+export async function sendResearch(now: Date, today: string, dry: boolean, replyTo?: number) {
+  const r = await researchParts(now, today);
+  const sent = await telegram(r.html, dry, { replyTo });
+  let pinned: boolean | string = false;
+  if (!dry && "sent" in sent && sent.sent && r.topics.length) {
+    try { await pinOnly({ token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID"), messageId: sent.sent }); pinned = true; }
+    catch (e) { console.error(e); pinned = `błąd przypięcia: ${e instanceof Error ? e.message : e}`; }
+  }
+  return { articles: r.articles, topics: r.topics, pinned, ...sent };
+}
+
+/** Usuwa wiadomości sprzed `beforeId` (oprócz przypiętej), maks. CLEANUP_DEPTH wstecz. */
+export async function cleanupBefore(beforeId: number) {
+  const token = env("TELEGRAM_BOT_TOKEN"), chatId = env("TELEGRAM_CHAT_ID");
+  const pinned = await getPinnedId({ token, chatId }).catch(() => null);
+  const depth = Math.min(2000, Math.max(1, Number(env("CLEANUP_DEPTH", "500"))));
+  const batches = idsToDelete(beforeId, [pinned], depth);
+  const started = Date.now();
+  const modes: string[] = [];
+  let done = 0;
+  for (const ids of batches) {
+    if (Date.now() - started > 20_000) break; // limit czasu funkcji (brief też go zużywa)
+    modes.push(await deleteMessages({ token, chatId, ids }));
+    done++;
+  }
+  return { before: beforeId, depth, kept: pinned, batches: `${done}/${batches.length}`, modes: [...new Set(modes)] };
 }

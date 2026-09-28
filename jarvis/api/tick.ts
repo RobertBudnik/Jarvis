@@ -1,6 +1,6 @@
 // WERSJA DARMOWA. Wołane co 5 minut przez cron-job.org (darmowy).
 // Przy każdym wywołaniu sprawdza, czy w bieżącym 5-minutowym oknie wypada:
-//   • poranny brief (BRIEF_TIME),
+//   • poranny brief (BRIEF_TIME), a zaraz po nim czyszczenie czatu (wszystko sprzed briefu oprócz przypiętego researchu; CLEANUP=0 wyłącza),
 //   • przypomnienie REMINDER_LEAD_MINUTES (15) min przed wydarzeniem z kalendarza
 //     (tytuł zaczynający się od „⏰” = przypomnienie dokładnie o godzinie wydarzenia),
 //   • poniedziałkowy research AI + cyberbezpieczeństwo (RESEARCH_DAY, RESEARCH_TIME),
@@ -13,6 +13,7 @@
 //   /api/tick?key=...&send=research      – research teraz (&dry=1 = tylko podgląd)
 //   /api/tick?key=...&send=test          – testowa wiadomość (sprawdzenie bota)
 //   /api/tick?key=...&send=voice&voice=Kore – próbka głosu (głos opcjonalny, domyślnie TTS_VOICE)
+//   /api/tick?key=...&send=cleanup       – wyczyść czat teraz (wysyła „🧹” i usuwa wszystko przed nim oprócz przypiętej)
 //   /api/tick?key=...&send=setwebhook    – jednorazowo: podłącz rozmowę z Jarvisem (Telegram → /api/telegram-webhook)
 //
 // Brief i przypomnienia idą jako głosówka (Gemini TTS) z tekstem w podpisie.
@@ -24,7 +25,7 @@ import { dueReminders } from "../lib/calendar.js";
 import { reminderMessage } from "../lib/messages.js";
 import { setWebhook } from "../lib/telegram.js";
 import { spokenReminder } from "../lib/spoken.js";
-import { briefParts, researchParts, telegram, voiceOrText } from "./_jarvis.js";
+import { briefParts, cleanupBefore, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
 
 async function brief(now: Date, dry: boolean) {
   const b = await briefParts(now);
@@ -38,8 +39,24 @@ async function voiceSample(voice: string | null, dry: boolean) {
 }
 
 async function research(now: Date, dry: boolean) {
-  const r = await researchParts(now, warsawDate(now));
-  return { articles: r.articles, topics: r.topics, ...(await telegram(r.html, dry)) };
+  return sendResearch(now, warsawDate(now), dry);
+}
+
+const cleanupEnabled = () => process.env.CLEANUP !== "0";
+
+/** Poranne czyszczenie: wszystko sprzed briefu (oprócz przypiętego researchu) znika. */
+async function cleanup(briefId: number | null, dry: boolean) {
+  if (dry) return { dry: true, note: "usunę wiadomości sprzed briefu (oprócz przypiętej), max CLEANUP_DEPTH wstecz" };
+  if (!briefId) return { skipped: "brief nie został wysłany – nie czyszczę, żeby nie zostawić pustego czatu" };
+  return cleanupBefore(briefId);
+}
+
+/** Ręczne czyszczenie (send=cleanup): wysyła „🧹”, żeby poznać bieżący numer wiadomości, i czyści wszystko przed nim. */
+async function cleanupNow(dry: boolean) {
+  if (dry) return cleanup(null, true);
+  const sent = await telegram("🧹 Czat wyczyszczony.", false);
+  if (!("sent" in sent)) throw new Error("nie udało się wysłać wiadomości 🧹");
+  return cleanupBefore(sent.sent);
 }
 
 /** Jednorazowa rejestracja webhooka rozmowy: Telegram → /api/telegram-webhook. */
@@ -89,9 +106,15 @@ export async function GET(request: Request): Promise<Response> {
   else if (send === "brief") tasks.push(["brief", () => brief(now, dry)]);
   else if (send === "voice") tasks.push(["voice", () => voiceSample(q.get("voice"), dry)]);
   else if (send === "research") tasks.push(["research", () => research(now, dry)]);
+  else if (send === "cleanup") tasks.push(["cleanup", () => cleanupNow(dry)]);
   else if (send === "setwebhook") tasks.push(["setwebhook", () => registerWebhook(new URL(request.url).origin, dry)]);
   else {
-    if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) tasks.push(["brief", () => brief(now, dry)]);
+    if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) {
+      // Najpierw brief (poznajemy jego numer), potem czyszczenie wszystkiego sprzed niego.
+      let briefId: number | null = null;
+      tasks.push(["brief", async () => { const r: any = await brief(now, dry); briefId = typeof r?.sent === "number" ? r.sent : null; return r; }]);
+      if (cleanupEnabled()) tasks.push(["cleanup", () => cleanup(briefId, dry)]);
+    }
     tasks.push(["reminders", () => reminders(w, dry)]);
     const isResearchDay = warsawWeekday(w.start) === Number(env("RESEARCH_DAY", "1"));
     if (isResearchDay && inWindow(warsawToUtc(today, env("RESEARCH_TIME", "08:00")), w)) tasks.push(["research", () => research(now, dry)]);
