@@ -70,8 +70,8 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 
 ## Status weryfikacji
 
-- ✅ Na produkcji potwierdzone: wysyłka Telegram (test, brief), odczyt kalendarza (brief + przypomnienia bez błędów).
-- ⏳ Niezweryfikowane na żywo: głosówki (Gemini TTS przez `interactions` – format żądania niesprawdzony z dokumentacją; odpowiedź szukana odpornie w `findAudio`, fallback na `generateContent`, potem tekst; w odpowiedzi `/api/tick` pola `mode`, `via`, `ttsError`), czy Telegram pokazuje MP3 jako głosówkę, research (RSS + Gemini), przypomnienia przez cron-job.org, rozmowa (webhook, Gemini z audio OGG, zapis do Google Calendar), czyszczenie czatu i przypinanie (`deleteMessages` na nieistniejących numerach, pin w prywatnym czacie) – przetestowane tylko na mockach.
+- ✅ Na produkcji potwierdzone: wysyłka Telegram (test, brief), odczyt kalendarza (brief + przypomnienia bez błędów), webhook rozmowy (setwebhook, /help, odpowiedzi Gemini na tekst), model `gemini-3.8-flash` (domyślny; `gemini-3.5-flash` dawał ciągłe 503 „high demand”).
+- ⏳ Niezweryfikowane na żywo: głosówki (Gemini TTS przez `interactions` – format żądania niesprawdzony z dokumentacją; odpowiedź szukana odpornie w `findAudio`, fallback na `generateContent`, potem tekst; w odpowiedzi `/api/tick` pola `mode`, `via`, `ttsError`), czy Telegram pokazuje MP3 jako głosówkę, research (RSS + Gemini), przypomnienia przez cron-job.org, rozmowa głosem (Gemini z audio OGG), zapis do Google Calendar (❌ – wymaga konfiguracji konta serwisowego), czyszczenie czatu i przypinanie (`deleteMessages` na nieistniejących numerach, pin w prywatnym czacie) – przetestowane tylko na mockach.
 - Do zrobienia przez Roberta: przetestować głosówki na produkcji (PR z głosówkami zmergowany), sprawdzić `GEMINI_API_KEY`, ustawić cron-job.org co 5 min na `/api/tick?key=...`, wybrać głos.
 - Bezpieczeństwo: token bota i CRON_SECRET padły w rozmowie na czacie – zasugeruj ich wymianę (BotFather `/revoke`, nowy losowy CRON_SECRET w Vercelu i cron-job.org).
 
