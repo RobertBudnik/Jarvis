@@ -64,7 +64,20 @@ Telegram pozwala botom usuwać wiadomości tylko do 48 h wstecz. Wyłączenie: `
 **⏰ na początku tytułu** = przypomnienie dokładnie o godzinie wydarzenia (zamiast 15 min przed). Działa też dla wydarzeń dodanych ręcznie.
 Uwaga: Google odświeża tajny adres iCal z opóźnieniem, więc przypomnienie na „za 10 minut” może nie dojść – Jarvis ostrzega w potwierdzeniu.
 
-### Konfiguracja (jednorazowo)
+### Zapis do kalendarza – Apps Script (zalecane, ~3 min)
+
+Mały skrypt Google działa jako Ty i dopisuje przypomnienia do Twojego głównego kalendarza. Bez Google Cloud i bez udostępniania.
+1. Wymyśl losowy sekret (litery i cyfry) → Vercel: `APPS_SCRIPT_SECRET`.
+2. [script.google.com](https://script.google.com) → **Nowy projekt** → zastąp całą zawartość plikiem `apps-script/Code.gs` →
+   w linii `const SECRET = "…"` wpisz ten sam sekret → 💾 Zapisz.
+3. **Wdróż → Nowe wdrożenie** → ⚙️ typ **Aplikacja internetowa** → *Wykonaj jako:* **Ja**, *Kto ma dostęp:* **Każdy** → **Wdróż**.
+4. **Autoryzuj dostęp** → wybierz konto → „Google nie zweryfikował tej aplikacji” (to Twój własny skrypt) → **Zaawansowane → Przejdź do projektu** → **Zezwól**.
+5. Skopiuj **adres aplikacji internetowej** (kończy się na `/exec`) → Vercel: `APPS_SCRIPT_URL` → **Redeploy**.
+6. Sprawdzenie w przeglądarce: `ADRES_SKRYPTU?secret=SEKRET&action=ping` → `{"ok":true,"calendar":"…"}`. Potem `/help` do bota → ✅ przy zapisie.
+
+Po zmianie kodu skryptu: **Wdróż → Zarządzaj wdrożeniami → ✏️ → Wersja: nowa → Wdróż** (adres się nie zmienia).
+
+### Konfiguracja przez Google Cloud (alternatywa)
 
 1. **Google Cloud** (za darmo): [console.cloud.google.com](https://console.cloud.google.com) → nowy projekt → *APIs & Services → Library* → włącz **Google Calendar API**.
 2. *IAM & Admin → Service Accounts* → **Create service account** (bez ról) → wejdź w konto → *Keys → Add key → JSON* → pobierz plik.

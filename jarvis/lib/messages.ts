@@ -103,7 +103,7 @@ export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpCo
     voiceName: e.TTS_VOICE || "Charon",
     calendarRead: !!e.CALENDAR_ICS_URL,
     remindersRead: !!e.REMINDERS_ICS_URL,
-    calendarWrite: !!e.GOOGLE_SERVICE_ACCOUNT_JSON && !!e.GOOGLE_CALENDAR_ID,
+    calendarWrite: (!!e.APPS_SCRIPT_URL && !!e.APPS_SCRIPT_SECRET) || (!!e.GOOGLE_SERVICE_ACCOUNT_JSON && !!e.GOOGLE_CALENDAR_ID),
     gemini: !!e.GEMINI_API_KEY,
     cleanup: e.CLEANUP !== "0",
     briefTime: e.BRIEF_TIME || "07:30",
