@@ -38,7 +38,7 @@ export type Incoming =
   | { kind: "text"; updateId: number; messageId: number; text: string; context: string | null }
   | { kind: "voice"; updateId: number; messageId: number; fileId: string; duration: number; context: string | null }
   | { kind: "command"; updateId: number; messageId: number; command: Command; raw: string; args: string }
-  | { kind: "undo"; updateId: number; callbackId: string; messageId: number; eventId: string }
+  | { kind: "undo"; updateId: number; callbackId: string; messageId: number; eventId: string; start: Date | null }
   | { kind: "ignore"; reason: string };
 
 /** Normalizuje update i odrzuca wszystko, co nie pochodzi z czatu Roberta. */
@@ -49,9 +49,10 @@ export function readUpdate(u: any, allowedChatId: string): Incoming {
   if (u.callback_query) {
     const cq = u.callback_query;
     if (String(cq.message?.chat?.id) !== allowedChatId) return { kind: "ignore", reason: "obcy czat" };
-    const m = String(cq.data ?? "").match(/^undo:([a-v0-9]{5,60})$/);
+    // "undo:<id>" albo "undo:<id>:<start w sekundach>" (start potrzebny Apps Scriptowi do znalezienia wydarzenia).
+    const m = String(cq.data ?? "").match(/^undo:([a-v0-9]{5,60})(?::(\d{9,11}))?$/);
     if (!m) return { kind: "ignore", reason: "nieznany przycisk" };
-    return { kind: "undo", updateId, callbackId: String(cq.id), messageId: Number(cq.message?.message_id), eventId: m[1] };
+    return { kind: "undo", updateId, callbackId: String(cq.id), messageId: Number(cq.message?.message_id), eventId: m[1], start: m[2] ? new Date(Number(m[2]) * 1000) : null };
   }
 
   const msg = u.message;

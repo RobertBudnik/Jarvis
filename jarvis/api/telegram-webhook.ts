@@ -11,6 +11,7 @@ import { safeEqual } from "../lib/auth.js";
 import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
 import { checkWhen, detectIntent, intentPrompt, readUpdate, replyMode, type Incoming, type Intent } from "../lib/assistant.js";
 import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
+import { addViaScript, deleteViaScript, scriptConfig } from "../lib/appscript.js";
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
 import { EXACT_MARK } from "../lib/calendar.js";
 import { geminiErrorMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
@@ -28,6 +29,17 @@ function tomorrow(today: string): string {
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }
 
+/** Zapis do kalendarza: Apps Script (prostsza konfiguracja) albo konto serwisowe Google Cloud. */
+function calendarBackend() {
+  const script = scriptConfig(process.env);
+  if (script) return { kind: "script" as const, script };
+  const saRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON, calendarId = process.env.GOOGLE_CALENDAR_ID;
+  if (saRaw && calendarId) return { kind: "sa" as const, sa: parseServiceAccount(saRaw), calendarId };
+  return null;
+}
+
+const NOT_CONFIGURED = "⚠️ Zapis do kalendarza nie jest skonfigurowany (APPS_SCRIPT_URL + APPS_SCRIPT_SECRET – instrukcja w README).";
+
 /** Odpowiedź w tym samym trybie co wiadomość Roberta (głos na głos, tekst na tekst). */
 async function answer(html: string, mode: "voice" | "text", replyTo?: number, spoken?: string, keyboard?: InlineKeyboard) {
   if (mode === "voice") return voiceOrText(html, spoken ?? cleanForSpeech(html), false, undefined, { replyTo, keyboard });
@@ -42,9 +54,14 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): P
   const today = warsawDate(now);
 
   if (inc.kind === "undo") {
-    const saRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON, calendarId = process.env.GOOGLE_CALENDAR_ID;
-    if (!saRaw || !calendarId) return answerCallback({ token: token(), callbackId: inc.callbackId, text: "Brak konfiguracji kalendarza" });
-    await deleteEvent({ sa: parseServiceAccount(saRaw), calendarId, id: inc.eventId });
+    const cal = calendarBackend();
+    if (!cal) return answerCallback({ token: token(), callbackId: inc.callbackId, text: "Brak konfiguracji kalendarza" });
+    if (cal.kind === "script") {
+      if (!inc.start) throw new Error("brak godziny wydarzenia w przycisku – usuń je ręcznie w kalendarzu");
+      await deleteViaScript(cal.script, { id: inc.eventId, start: inc.start });
+    } else {
+      await deleteEvent({ sa: cal.sa, calendarId: cal.calendarId, id: inc.eventId });
+    }
     await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Cofnięte" });
     await removeKeyboard({ token: token(), chatId: chatId(), messageId: inc.messageId }).catch(() => undefined);
     return telegram("↩️ Cofnięte – usunąłem to przypomnienie z kalendarza.", false, { replyTo: inc.messageId });
@@ -97,15 +114,15 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): P
       const at = warsawToUtc(intent.date, intent.time);
       const when = checkWhen(at, now);
       if (!when.ok) return answer(`⚠️ ${escapeHtml(when.reason)}`, mode, inc.messageId);
-      const saRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON, calendarId = process.env.GOOGLE_CALENDAR_ID;
-      if (!saRaw || !calendarId) return answer("⚠️ Zapis do kalendarza nie jest skonfigurowany (GOOGLE_SERVICE_ACCOUNT_JSON, GOOGLE_CALENDAR_ID).", "text", inc.messageId);
-      const saved = await insertEvent({
-        sa: parseServiceAccount(saRaw), calendarId, id: eventIdFor(inc.updateId),
-        title: `${EXACT_MARK} ${intent.text}`, date: intent.date, time: intent.time,
-      });
+      const cal = calendarBackend();
+      if (!cal) return answer(NOT_CONFIGURED, "text", inc.messageId);
+      const id = eventIdFor(inc.updateId), title = `${EXACT_MARK} ${intent.text}`;
+      const saved = cal.kind === "script"
+        ? { id, ...(await addViaScript(cal.script, { id, title, start: at })) }
+        : await insertEvent({ sa: cal.sa, calendarId: cal.calendarId, id, title, date: intent.date, time: intent.time });
       const dateLabel = polishDateLabel(at);
       const html = reminderSavedMessage({ dateLabel, time: intent.time, text: intent.text, soon: when.soon, duplicate: saved.duplicate });
-      const keyboard = { inline_keyboard: [[{ text: UNDO_LABEL, callback_data: `undo:${saved.id}` }]] };
+      const keyboard = { inline_keyboard: [[{ text: UNDO_LABEL, callback_data: `undo:${saved.id}:${Math.round(at.getTime() / 1000)}` }]] };
       const spoken = `Zapisane. ${dateLabel}, o ${intent.time.replace(/^0/, "")}: ${intent.text}.`;
       return { saved, ...(await answer(html, mode, inc.messageId, spoken, keyboard)) };
     }

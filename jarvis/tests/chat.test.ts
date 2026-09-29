@@ -24,7 +24,9 @@ test("readUpdate: tylko czat Roberta, typy wiadomości", () => {
 
 test("readUpdate: przycisk Cofnij – tylko poprawne id i nasz czat", () => {
   const cq = (data: string, chat = 12345) => ({ update_id: 9, callback_query: { id: "cb", data, message: { message_id: 50, chat: { id: chat } } } });
-  assert.deepEqual(readUpdate(cq("undo:jarvis1a2b"), ME), { kind: "undo", updateId: 9, callbackId: "cb", messageId: 50, eventId: "jarvis1a2b" });
+  assert.deepEqual(readUpdate(cq("undo:jarvis1a2b"), ME), { kind: "undo", updateId: 9, callbackId: "cb", messageId: 50, eventId: "jarvis1a2b", start: null });
+  assert.deepEqual(readUpdate(cq("undo:jarvis1a2b:1790668800"), ME), { kind: "undo", updateId: 9, callbackId: "cb", messageId: 50, eventId: "jarvis1a2b", start: new Date(1790668800000) });
+  assert.equal(readUpdate(cq("undo:jarvis1a2b:12ab"), ME).kind, "ignore");
   assert.equal(readUpdate(cq("undo:jarvis1a2b", 777), ME).kind, "ignore");
   assert.equal(readUpdate(cq("undo:../../calendars"), ME).kind, "ignore");
   assert.equal(readUpdate(cq("coś"), ME).kind, "ignore");
