@@ -67,13 +67,14 @@
 <main id="talk" class="view talk" hidden>
   <div class="talk-head">
     <button type="button" class="round" data-go="home" aria-label="Wróć do pulpitu"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-    <div class="center"><div class="strong">Jarvis</div><div id="talk-status" class="muted small">Przytrzymaj kulę i mów</div></div>
+    <div class="center"><div class="strong">Jarvis</div><div id="talk-status" class="muted small">Dotknij kuli, by rozmawiać · przytrzymaj, by nagrać</div></div>
     <span class="round ghost" aria-hidden="true"></span>
   </div>
   <div id="log" class="log" aria-live="polite"></div>
   <div class="orb-wrap">
-    <button type="button" id="orb" class="orb" aria-label="Przytrzymaj i mów"><span class="ring"></span><span class="ring r2"></span></button>
+    <button type="button" id="orb" class="orb" aria-label="Dotknij, by rozmawiać na żywo; przytrzymaj, by nagrać wiadomość"><span class="ring"></span><span class="ring r2"></span></button>
   </div>
+  <button type="button" id="live-end" class="secondary danger live-end" hidden>Zakończ rozmowę</button>
   <form id="text-form" class="text-form">
     <label for="text" class="sr-only">Napisz do Jarvisa</label>
     <input id="text" placeholder="Albo napisz…" autocomplete="off">
