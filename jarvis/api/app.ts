@@ -7,6 +7,7 @@
 //   POST {a:"talk", text? | audio?:{base64,mime}, context?} – rozmowa: Gemini → odpowiedź (+ głos na głos)
 //   POST {a:"action", what:"brief"|"tomorrow"}
 //   POST {a:"undo", undo:"<id>:<start>"}
+//   GET  ?a=live[&check=1] – rozmowa na żywo: model + jednorazowy token + konfiguracja · POST {a:"tool", name, args}
 //   GET  ?a=settings · POST {a:"saveSettings", changes:{…}} · POST {a:"voiceSample", voice} · POST {a:"clear"}
 // Dostęp tylko z ważną sesją (HMAC z CRON_SECRET) – aplikacja widzi kalendarz Roberta.
 import { env } from "../lib/env.js";
@@ -19,7 +20,8 @@ import { synthesize } from "../lib/tts.js";
 import { gatherBrief } from "../lib/gather.js";
 import { analyzeMessage, briefParts, clearChat, loadSettings, planFor, researchParts, saveReminder, storeSettings, telegram, undoReminder } from "./_jarvis.js";
 import { currentSettings, SETTINGS, validateSetting, VOICES } from "../lib/settings.js";
-import { geocodeCity } from "../lib/weather.js";
+import { fetchWeather, geocodeCity } from "../lib/weather.js";
+import { createLiveToken, listModels, liveSetup, liveSystemPrompt, LIVE_WS, pickLiveModel } from "../lib/live.js";
 
 const MAX_AUDIO_BASE64 = 4_000_000; // ~3 MB nagrania (limit żądania Vercela to 4,5 MB)
 
@@ -84,6 +86,78 @@ async function talk(body: any, now: Date, tm: Record<string, string | number>) {
   return reply(200, { heard: analysis.heard, intent: intent.intent, text: out.text, undo: out.undo ?? null, audio: voice });
 }
 
+// ---------- rozmowa na żywo (Gemini Live) ----------
+
+const LIVE_SILENCE_MS = 45_000;
+let liveModelCache: { at: number; model: string | null } | null = null;
+
+async function liveModel(): Promise<string | null> {
+  if (process.env.GEMINI_LIVE_MODEL?.trim()) return process.env.GEMINI_LIVE_MODEL.trim();
+  if (!liveModelCache || Date.now() - liveModelCache.at > 10 * 60_000) {
+    liveModelCache = { at: Date.now(), model: pickLiveModel(await listModels(env("GEMINI_API_KEY"))) };
+  }
+  return liveModelCache.model;
+}
+
+/** Konfiguracja + jednorazowy token dla jednej rozmowy. `check` = tylko czy Live jest dostępne (bez tokenu). */
+async function live(check: boolean, now: Date) {
+  let model: string | null;
+  try { model = await liveModel(); }
+  catch (e) { return reply(200, { available: false, reason: e instanceof Error ? e.message : String(e) }); }
+  if (!model) return reply(200, { available: false, reason: "Twój klucz Gemini nie ma modelu do rozmowy na żywo." });
+  if (check) return reply(200, { available: true, model });
+  let token: string;
+  try { token = await createLiveToken(env("GEMINI_API_KEY"), now.getTime()); }
+  catch (e) { return reply(200, { available: false, model, reason: e instanceof Error ? e.message : String(e) }); }
+  const tz = { timeZone: "Europe/Warsaw" } as const;
+  const s = currentSettings(process.env);
+  const system = liveSystemPrompt({
+    userName: s.userName, city: s.city,
+    nowLabel: new Intl.DateTimeFormat("pl-PL", { ...tz, hour: "2-digit", minute: "2-digit" }).format(now),
+    weekday: new Intl.DateTimeFormat("pl-PL", { ...tz, weekday: "long" }).format(now),
+    today: warsawDate(now),
+  });
+  return reply(200, {
+    available: true, model,
+    wsUrl: `${LIVE_WS}?access_token=${encodeURIComponent(token)}`,
+    setup: liveSetup({ model, voice: s.voice, system }),
+    silenceMs: LIVE_SILENCE_MS,
+  });
+}
+
+/** Narzędzia wywoływane przez Jarvisa w trakcie rozmowy na żywo. Wynik wraca do modelu jako JSON. */
+async function tool(name: string, args: any, now: Date): Promise<Record<string, unknown>> {
+  switch (name) {
+    case "save_reminder": {
+      const date = String(args?.date ?? ""), time = String(args?.time ?? "").replace(/^(\d):/, "0$1:"), text = String(args?.text ?? "").trim().slice(0, 200);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !text) return { ok: false, reason: "Potrzebuję dnia (YYYY-MM-DD), godziny (HH:MM) i treści." };
+      const saved = await saveReminder({ key: now.getTime(), date, time, text, now });
+      if (!saved.ok) return { ok: false, reason: htmlToText(saved.reason) };
+      return { ok: true, saved: `${saved.dateLabel}, ${time} – ${text}`, undo: saved.undo, duplicate: saved.duplicate };
+    }
+    case "undo_reminder": {
+      const m = String(args?.undo ?? "").match(/^([a-v0-9]{5,60})(?::(\d{9,11}))?$/);
+      if (!m) return { ok: false, reason: "Nieznane przypomnienie." };
+      await undoReminder({ id: m[1], start: m[2] ? new Date(Number(m[2]) * 1000) : null });
+      return { ok: true };
+    }
+    case "day_plan": {
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(args?.date)) ? String(args.date) : warsawDate(now);
+      return { plan: htmlToText(await planFor(date)) };
+    }
+    case "weather": {
+      const w = await fetchWeather(process.env.WEATHER_LAT || "52.4064", process.env.WEATHER_LON || "16.9252");
+      return { city: process.env.WEATHER_CITY || "Poznań", ...w };
+    }
+    case "research": {
+      const pinned = await getPinnedMessage({ token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID") }).catch(() => null);
+      return { research: parsePinnedResearch(pinned) ?? "Brak przypiętego researchu." };
+    }
+    default:
+      return { ok: false, reason: `nieznane narzędzie ${name}` };
+  }
+}
+
 /** Zapis zmian z ekranu ustawień: walidacja każdego pola, miasto → współrzędne, zapis w skrypcie. */
 async function saveSettingsChanges(changes: unknown) {
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) return reply(400, { error: "brak zmian" });
@@ -137,6 +211,7 @@ export async function GET(request: Request): Promise<Response> {
     return reply(200, { settings: currentSettings(process.env), voices: VOICES, stored });
   }
   if (a === "dashboard") return reply(200, await dashboard(new Date()));
+  if (a === "live") return await live(url.searchParams.get("check") === "1", new Date());
   return reply(400, { error: "nieznana akcja" });
 }
 
@@ -158,6 +233,7 @@ export async function POST(request: Request): Promise<Response> {
     if (body.a === "talk") return await talk(body, now, tm);
     if (body.a === "action") return await action(String(body.what), now);
     if (body.a === "saveSettings") return await saveSettingsChanges(body.changes);
+    if (body.a === "tool") { tm.tool = String(body.name); return reply(200, { result: await tool(String(body.name), body.args, now) }); }
     if (body.a === "voiceSample") {
       const voice = (VOICES as readonly string[]).includes(String(body.voice)) ? String(body.voice) : undefined;
       const audio = await speak(`Dzień dobry, tu Jarvis. Tak brzmi głos ${voice ?? "domyślny"}.`, voice, true);

@@ -106,6 +106,13 @@ rozmowa „trzymaj kulę i mów” (albo pisz) z odpowiedzią głosem, zapis prz
 Sesja trwa 90 dni (ciasteczko podpisane kluczem z `CRON_SECRET` – zmiana `CRON_SECRET` wylogowuje). Bez nowych zmiennych.
 Kod: `app/` (HTML/CSS/JS bez budowania), `api/app.ts` (jeden endpoint), `lib/session.ts`.
 
+### Rozmowa na żywo (etap 2)
+
+W zakładce Rozmowa **dotknij kuli** – rozmawiasz na żywo (Gemini Live), możesz przerwać Jarvisowi w pół zdania; napisy na bieżąco,
+koniec przyciskiem albo po 45 s ciszy. **Przytrzymaj kulę** – stare „nagraj wiadomość”. W trakcie rozmowy Jarvis może zapisać/cofnąć
+przypomnienie, sprawdzić plan dnia, pogodę i research. Telefon łączy się z Google bezpośrednio, z jednorazowym tokenem od `/api/app?a=live`
+(klucz API zostaje w Vercelu). Status „Rozmowa na żywo ✓/—” (z nazwą modelu albo powodem) jest w Ustawieniach.
+
 ### Ustawienia w aplikacji
 
 Głos (z „Odsłuchaj”), styl mówienia, głosówki, godzina briefu, dzień i godzina researchu, wyprzedzenie przypomnień,

@@ -103,3 +103,11 @@ input[type=checkbox][role=switch]:focus-visible{outline:2px solid var(--accent-t
 .segmented button[aria-pressed="true"]{background:var(--card);box-shadow:0 1px 3px #0002}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 96px);transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:14px;font-size:14px;font-weight:600;max-width:90vw}
 .toast.err{background:var(--danger);color:#fff}
+
+/* rozmowa na żywo */
+.orb.live{animation:none;box-shadow:0 0 0 calc(var(--level,0) * 40px) #0a5bd333;transition:box-shadow .08s linear}
+.orb.live .ring{animation:jv-ring 2s ease-out infinite}
+.orb.live .r2{animation-delay:1s}
+.orb.speaking{animation:jv-breathe 0.9s ease-in-out infinite}
+.live-end{align-self:center;min-height:44px;padding:0 20px}
+.bubble.partial{opacity:.7}

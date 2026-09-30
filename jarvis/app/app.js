@@ -1,6 +1,8 @@
 // Aplikacja Jarvisa (etap 1): pulpit dnia, rozmowa „trzymaj i mów”, ustawienia.
 // Cała logika po stronie serwera – /api/app. Treści wstawiamy przez textContent (bez innerHTML).
 
+import { LiveSession } from "./live.js";
+
 const $ = (id) => document.getElementById(id);
 const API = "/api/app";
 const MAX_RECORD_MS = 60_000;
@@ -208,6 +210,8 @@ async function loadSettings() {
     ["Gemini (rozmowa, research, głos)", c.gemini],
     ["Poranne czyszczenie czatu", c.cleanup],
   ];
+  const liveInfo = await api("GET", { a: "live", check: "1" }).catch(() => ({ available: false }));
+  rows.push([liveInfo.available ? `Rozmowa na żywo · ${liveInfo.model}` : `Rozmowa na żywo${liveInfo.reason ? ` – ${liveInfo.reason}` : ""}`, liveInfo.available]);
   $("status").replaceChildren(...rows.map(([label, ok]) => { const li = el("li"); li.append(el("span", "grow", label), el("span", "muted", ok ? "✓" : "—")); return li; }));
 }
 
@@ -256,11 +260,11 @@ async function send(payload, pending) {
     addBubble("jarvis", d.text, { audio, undo: d.undo });
     lastJarvis = d.text;
     if (audio) audio.play().catch(() => status("Dotknij „Odtwórz”, by usłyszeć odpowiedź"));
-    status("Przytrzymaj kulę i mów");
+    status("Dotknij kuli, by rozmawiać · przytrzymaj, by nagrać");
   } catch (err) {
     pending?.remove();
     addBubble("err", err.message);
-    status("Przytrzymaj kulę i mów");
+    status("Dotknij kuli, by rozmawiać · przytrzymaj, by nagrać");
   } finally {
     $("orb").classList.remove("thinking");
   }
@@ -311,11 +315,69 @@ async function onRecorded() {
   const base64 = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.readAsDataURL(blob); });
   send({ audio: { base64, mime: type } }, pending);
 }
+// ---------- kula: dotknięcie = rozmowa na żywo, przytrzymanie = nagranie wiadomości ----------
 const orb = $("orb");
-orb.addEventListener("pointerdown", (e) => { e.preventDefault(); orb.setPointerCapture?.(e.pointerId); startRecording(); });
-orb.addEventListener("pointerup", stopRecording);
-orb.addEventListener("pointercancel", stopRecording);
+const HOLD_MS = 350;
+let holdTimer = null, held = false, live = null;
+const partial = { me: null, jarvis: null };
+
+function liveCaption(who, text, final) {
+  if (!partial[who]) partial[who] = addBubble(who, "");
+  const b = partial[who];
+  b.textContent = text;
+  b.classList.toggle("partial", !final);
+  $("log").scrollTop = $("log").scrollHeight;
+  if (final) { partial[who] = null; if (who === "jarvis") lastJarvis = text; }
+}
+
+async function startLive() {
+  // AudioContext w geście dotknięcia (Safari), potem dopiero sieć
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const session = new LiveSession(ctx, {
+    onStatus: status,
+    onCaption: liveCaption,
+    onActivity: (level) => orb.style.setProperty("--level", Math.min(1, level * 8).toFixed(2)),
+    onSpeaking: (on) => orb.classList.toggle("speaking", on),
+    tool: async (name, args) => (await api("POST", { a: "tool", name, args })).result,
+    onEnd: (reason) => {
+      live = null;
+      orb.classList.remove("live", "speaking");
+      orb.style.removeProperty("--level");
+      $("live-end").hidden = true;
+      partial.me = partial.jarvis = null;
+      status("Dotknij kuli, by rozmawiać · przytrzymaj, by nagrać");
+      if (reason) addBubble(/ciszy/.test(reason) ? "jarvis" : "err", reason);
+    },
+  });
+  live = session;
+  orb.classList.add("live");
+  $("live-end").hidden = false;
+  status("Łączę…");
+  try {
+    const cfg = await api("GET", { a: "live" });
+    if (!cfg.available) throw new Error(`Rozmowa na żywo niedostępna: ${cfg.reason || "brak modelu"}. Przytrzymaj kulę, by nagrać wiadomość.`);
+    if (live !== session) return; // zakończona w międzyczasie
+    await session.start(cfg);
+  } catch (err) {
+    session.end(err.message === "unauthorized" ? "" : (err.name === "NotAllowedError" ? "Brak dostępu do mikrofonu – zezwól w ustawieniach Safari." : err.message));
+  }
+}
+
+orb.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  orb.setPointerCapture?.(e.pointerId);
+  held = false;
+  if (live) return; // w trakcie rozmowy dotknięcie kończy (obsługa w pointerup)
+  holdTimer = setTimeout(() => { held = true; startRecording(); }, HOLD_MS);
+});
+orb.addEventListener("pointerup", () => {
+  clearTimeout(holdTimer);
+  if (held) { stopRecording(); return; }
+  if (live) live.end(""); else startLive();
+});
+orb.addEventListener("pointercancel", () => { clearTimeout(holdTimer); if (held) stopRecording(); });
 orb.addEventListener("contextmenu", (e) => e.preventDefault());
+$("live-end").addEventListener("click", () => live?.end(""));
 
 // ---------- start ----------
 (async () => {
