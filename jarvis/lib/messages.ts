@@ -80,6 +80,7 @@ export function helpMessage(c: HelpConfig): string {
     "<b>Komendy</b> (działają nawet bez Gemini)",
     "/plan (/dziś) – plan na dziś · /jutro – plan na jutro",
     "/brief – brief teraz · /research (/tematy) – tematy tygodnia · /help (/pomoc) – ta pomoc",
+    "/app – logowanie do aplikacji Jarvisa na telefonie",
     "Wpisz „/”, a Telegram pokaże menu komend.",
     "",
     "<b>Harmonogram</b>",
@@ -130,4 +131,18 @@ export function geminiErrorMessage(e: unknown): string {
 export function heardMessage(heard: string): string {
   const h = heard.length > 300 ? heard.slice(0, 299) + "…" : heard;
   return `🎙 <i>Usłyszałem: „${esc(h)}”</i>\n\n`;
+}
+
+/** HTML Telegrama → zwykły tekst (dla aplikacji): bez znaczników, z odkodowanymi &amp; &lt; &gt;. */
+export function htmlToText(html: string): string {
+  return html.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+}
+
+export function appLoginMessage(link: string, code: string): string {
+  return [
+    "📱 <b>Logowanie do aplikacji Jarvisa</b>",
+    `<a href="${esc(link)}">Otwórz aplikację i zaloguj się</a>`,
+    `Albo wpisz w aplikacji kod: <code>${esc(code)}</code>`,
+    "<i>Link i kod są ważne ok. 10 minut.</i>",
+  ].join("\n");
 }

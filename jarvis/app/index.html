@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+<title>Jarvis</title>
+</head>
+<body>
+<main id="login" class="view" hidden>
+  <div class="login">
+    <div class="orb small" aria-hidden="true"></div>
+    <h1>Jarvis</h1>
+    <p class="muted">Napisz <b>/app</b> do bota w Telegramie i otwórz link – albo wpisz kod z tej wiadomości.</p>
+    <p id="login-expired" class="warn" hidden>Link wygasł. Napisz /app po nowy.</p>
+    <form id="login-form" class="stack">
+      <label for="code" class="label">Kod z Telegrama</label>
+      <input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD2345" required>
+      <button type="submit" class="primary">Zaloguj</button>
+      <p id="login-error" class="warn" role="alert" hidden></p>
+    </form>
+  </div>
+</main>
+
+<main id="home" class="view" hidden>
+  <header class="head">
+    <div id="date" class="eyebrow"></div>
+    <h1 id="greeting">Dzień dobry</h1>
+  </header>
+  <section class="card weather" id="weather" aria-live="polite">
+    <svg viewBox="0 0 24 24" class="icon big" aria-hidden="true"><path d="M7 17a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 17 8.5a3.75 3.75 0 0 1 .5 7.47"/><path d="M9 20l1-2M13 20l1-2M17 20l1-2"/></svg>
+    <div class="grow"><div id="w-main" class="strong">Ładowanie…</div><div id="w-sub" class="muted small"></div></div>
+    <div id="w-temp" class="temp"></div>
+  </section>
+  <button type="button" class="primary talk-cta" data-go="talk">
+    <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    Porozmawiaj z Jarvisem
+  </button>
+  <div class="actions">
+    <button type="button" class="secondary" id="act-brief">Brief teraz</button>
+    <button type="button" class="secondary" id="act-tomorrow">Plan na jutro</button>
+  </div>
+  <section class="card" id="action-result" hidden>
+    <div class="row between"><h2 id="action-title">Brief</h2><button type="button" class="link" id="action-close">Zamknij</button></div>
+    <p id="action-text" class="pre"></p>
+    <button type="button" class="link" id="action-play" hidden>Odtwórz głosem</button>
+  </section>
+  <section class="card">
+    <div class="row between"><h2>Plan dnia</h2><span id="ev-count" class="muted small"></span></div>
+    <ul id="events" class="list"></ul>
+  </section>
+  <section class="card" id="research-card" hidden>
+    <div class="eyebrow">Przypięty research</div>
+    <ol id="research" class="topics"></ol>
+  </section>
+</main>
+
+<main id="talk" class="view talk" hidden>
+  <div class="talk-head">
+    <button type="button" class="round" data-go="home" aria-label="Wróć do pulpitu"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <div class="center"><div class="strong">Jarvis</div><div id="talk-status" class="muted small">Przytrzymaj kulę i mów</div></div>
+    <span class="round ghost" aria-hidden="true"></span>
+  </div>
+  <div id="log" class="log" aria-live="polite"></div>
+  <div class="orb-wrap">
+    <button type="button" id="orb" class="orb" aria-label="Przytrzymaj i mów"><span class="ring"></span><span class="ring r2"></span></button>
+  </div>
+  <form id="text-form" class="text-form">
+    <label for="text" class="sr-only">Napisz do Jarvisa</label>
+    <input id="text" placeholder="Albo napisz…" autocomplete="off">
+    <button type="submit" class="round primary-round" aria-label="Wyślij"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  </form>
+</main>
+
+<main id="settings" class="view" hidden>
+  <header class="head"><h1>Ustawienia</h1></header>
+  <div class="eyebrow pad">Status</div>
+  <ul id="status" class="card list"></ul>
+  <div class="eyebrow pad">Harmonogram</div>
+  <ul id="schedule" class="card list"></ul>
+  <div class="card stack">
+    <div class="strong">Na ekran początkowy iPhone'a</div>
+    <p class="muted small">Safari → Udostępnij → „Dodaj do ekranu początkowego”. Aplikacja otworzy się wtedy na pełnym ekranie.</p>
+  </div>
+  <button type="button" class="secondary danger" id="logout">Wyloguj</button>
+</main>
+
+<nav id="tabs" class="tabs" hidden>
+  <button type="button" data-go="home" aria-label="Pulpit"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg><span>Pulpit</span></button>
+  <button type="button" data-go="talk" aria-label="Rozmowa"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Rozmowa</span></button>
+  <button type="button" data-go="settings" aria-label="Ustawienia"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Ustawienia</span></button>
+</nav>
+<script src="app.js" type="module"></script>
+</body>
+</html>
