@@ -85,34 +85,59 @@ export type Intent =
   | { intent: "research" }
   | { intent: "chat"; reply: string };
 
+// Wszystkie pola wymagane (puste "" gdy nie dotyczą) – inaczej model w trybie bez „myślenia” potrafi pominąć
+// np. treść przypomnienia. Kolejność: najpierw „heard” (co usłyszał/przeczytał), potem decyzja.
 export const INTENT_SCHEMA = {
   type: "OBJECT",
   properties: {
+    heard: { type: "STRING", description: "dla głosówki: dokładna transkrypcja po polsku; dla tekstu: \"\"" },
     intent: { type: "STRING", enum: ["reminder", "ask_time", "plan", "brief", "research", "chat"] },
-    date: { type: "STRING", description: "YYYY-MM-DD, czas polski" },
-    time: { type: "STRING", description: "HH:MM, 24h" },
-    text: { type: "STRING", description: "treść przypomnienia, krótko, bez daty i godziny" },
-    reply: { type: "STRING", description: "odpowiedź dla użytkownika po polsku" },
+    date: { type: "STRING", description: "YYYY-MM-DD (czas polski) albo \"\"" },
+    time: { type: "STRING", description: "HH:MM 24h albo \"\"" },
+    text: { type: "STRING", description: "treść przypomnienia bez daty i godziny albo \"\"" },
+    reply: { type: "STRING", description: "odpowiedź/pytanie do Roberta po polsku albo \"\"" },
   },
-  required: ["intent"],
+  required: ["heard", "intent", "date", "time", "text", "reply"],
+  propertyOrdering: ["heard", "intent", "date", "time", "text", "reply"],
 };
 
-export function intentPrompt(o: { nowLabel: string; today: string; weekday: string; context: string | null; text: string | null }): string {
+export function intentPrompt(o: { nowLabel: string; today: string; weekday: string; context: string | null; text: string | null; hint?: string }): string {
   return `Jesteś Jarvis – osobisty asystent Roberta (student informatyki, Poznań). Mówisz po polsku, krótko, uprzejmie, z lekką kamerdynerską ironią.
 Teraz jest ${o.nowLabel} (strefa Europe/Warsaw), dziś ${o.weekday} ${o.today}.
+Robert mówi i pisze potocznie, czasem z literówkami albo bez polskich znaków – rozumiej sens, nie trzymaj się słów.
 
-Rozpoznaj, czego chce Robert, i zwróć JSON:
-- "reminder" – chce przypomnienia/wydarzenia w kalendarzu: podaj date (YYYY-MM-DD), time (HH:MM, 24h) i text (sama treść, np. "Kolokwium z sieci").
-  Daty względne licz od dziś („jutro”, „w piątek” = najbliższy nadchodzący piątek, „za tydzień”). „o 5 po południu” = 17:00.
-- "ask_time" – chce przypomnienia, ale nie podał konkretnej godziny (albo daty): w reply dopytaj, np. „O której mam przypomnieć o kolokwium w piątek 2.10?”.
-  Zawsze powtórz w pytaniu treść i dzień, bo nie pamiętasz rozmowy – Robert odpowie na Twoje pytanie.
-- "plan" – pyta, co ma w kalendarzu danego dnia: podaj date.
-- "brief" – chce porannego briefu (pogoda + plan dnia) teraz.
-- "research" – chce tematów tygodnia z AI i cyberbezpieczeństwa.
-- "chat" – wszystko inne: odpowiedz w reply (max ok. 600 znaków, bez markdownu). Nie wymyślaj faktów; jeśli nie wiesz, powiedz to.
-  Nie masz dostępu do internetu, maili ani kalendarza w tej odpowiedzi – do planu dnia służy intencja "plan".
-${o.context ? `\nRobert odpowiada na tę wcześniejszą wiadomość (to jedyny kontekst rozmowy):\n"""${o.context.slice(0, 1500)}"""\n` : ""}
-${o.text !== null ? `Wiadomość Roberta:\n"""${o.text.slice(0, 3000)}"""` : "Wiadomość Roberta jest w załączonym nagraniu głosowym."}`;
+Zwróć JSON ze WSZYSTKIMI polami (puste "" gdy nie dotyczą):
+- heard – dla nagrania: dokładnie to, co Robert powiedział (transkrypcja); dla tekstu: "".
+- intent – jedno z:
+  • "reminder" – chce przypomnienia/wydarzenia w kalendarzu i podał dzień (albo „dziś”) i konkretną godzinę → wypełnij date, time, text.
+  • "ask_time" – chce przypomnienia, ale brakuje konkretnej godziny (np. „jutro rano”, „w piątek wieczorem”, samo „jutro”) → w reply dopytaj,
+    powtarzając treść i dzień, np. „O której rano mam przypomnieć o kolokwium w piątek 2.10?” (nie pamiętasz rozmowy – Robert odpowie na to pytanie).
+  • "plan" – pyta, co ma w kalendarzu danego dnia → date.
+  • "brief" – chce porannego briefu (pogoda + plan dnia) teraz.
+  • "research" – chce tematów tygodnia z AI i cyberbezpieczeństwa.
+  • "chat" – wszystko inne → odpowiedz w reply (max ok. 600 znaków, bez markdownu). Nie wymyślaj faktów; nie masz internetu, maili ani kalendarza.
+
+GODZINY (mowa potoczna, zawsze 24h):
+„o dziesiątej”, „na dziesiątą” = 10:00 · „o piętnastej” = 15:00 · „o piątej po południu”, „o piątej wieczorem” = 17:00 · „o ósmej rano” = 08:00
+„wpół do ósmej” = 07:30 · „kwadrans po piątej” = 05:15 · „za kwadrans dziewiąta” = 08:45 · „za dziesięć dwunasta” = 11:50 · „dziesięć po trzeciej” = 03:10
+„w południe” = 12:00 · „o północy” = 00:00 · „za 20 minut”, „za godzinę”, „za pół godziny” = licz od teraz (${o.nowLabel}).
+Godzina 1–7 bez dopisku (np. „o trzeciej”) prawie zawsze oznacza popołudnie/wieczór (15:00), chyba że Robert mówi „rano”/„w nocy”.
+Sama pora dnia bez godziny („rano”, „po południu”, „wieczorem”, „w nocy”) → "ask_time".
+
+DATY: „dziś”, „jutro”, „pojutrze”; „w piątek” = najbliższy nadchodzący piątek (jeśli dziś piątek i godzina minęła – za tydzień);
+„w przyszły wtorek”, „za tydzień”, „za trzy dni”, „15 października”, „piętnastego”. Bez dnia, ale z godziną, która jeszcze nie minęła → dziś, inaczej jutro.
+
+TREŚĆ (text): krótka, rzeczownikowa, bez dnia i godziny, z dużej litery:
+„o teście Jarvis” → „Test Jarvisa” · „żebym zadzwonił do mamy” → „Zadzwonić do mamy” · „że mam kolosa z sieci” → „Kolokwium z sieci” · „o lekach” → „Leki”.
+
+PRZYKŁADY (dziś ${o.weekday} ${o.today}):
+„przypomnij mi jutro o dziesiątej o teście Jarvis” → reminder, date = jutro, time 10:00, text „Test Jarvisa”
+„przypomnij mi pojutrze wpół do ósmej że mam dentystę” → reminder, date = pojutrze, time 07:30, text „Dentysta”
+„za 20 minut przypomnij żebym wyjął pranie” → reminder, date/time = teraz + 20 min, text „Wyjąć pranie”
+„przypomnij mi jutro rano o bieganiu” → ask_time, reply „O której rano mam przypomnieć o bieganiu jutro?”
+„co mam w piątek” → plan, date = najbliższy piątek
+${o.hint ? `\nUWAGA: to druga, dokładniejsza analiza tej samej wiadomości – poprzednia była niepełna (${o.hint}). Przeanalizuj ją jeszcze raz starannie i uzupełnij wszystko, co da się z niej wywnioskować.\n` : ""}${o.context ? `\nRobert odpowiada na tę wcześniejszą wiadomość (to jedyny kontekst rozmowy):\n"""${o.context.slice(0, 1500)}"""\n` : ""}
+${o.text !== null ? `Wiadomość Roberta:\n"""${o.text.slice(0, 3000)}"""` : "Wiadomość Roberta jest w załączonym nagraniu głosowym – najpierw ją dokładnie przepisz do „heard”."}`;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -156,6 +181,25 @@ export function parseIntent(raw: string): Intent {
     default:
       return { intent: "chat", reply: reply || "Nie zrozumiałem – możesz napisać to inaczej?" };
   }
+}
+
+/** Wynik analizy: intencja + co model usłyszał + czy odpowiedź była niepełna (→ druga, dokładniejsza analiza). */
+export interface Analysis { intent: Intent; heard: string; incomplete: string | null }
+
+export function analyzeIntent(raw: string, voice = false): Analysis {
+  let p: any = null;
+  try { p = JSON.parse(raw); } catch { /* niżej */ }
+  const intent = parseIntent(raw);
+  const heard = String(p?.heard ?? "").trim();
+  let incomplete: string | null = null;
+  if (!p || typeof p !== "object") incomplete = "odpowiedź nie była poprawnym JSON-em";
+  else if (voice && !heard) incomplete = "pusta transkrypcja nagrania";
+  else if (p.intent === "reminder" && !String(p.text ?? "").trim()) incomplete = "przypomnienie bez treści (text)";
+  else if (p.intent === "reminder" && intent.intent !== "reminder") incomplete = "przypomnienie z niepoprawną datą lub godziną";
+  else if (p.intent === "plan" && intent.intent !== "plan") incomplete = "plan bez poprawnej daty";
+  else if ((p.intent === "chat" || p.intent === "ask_time") && !String(p.reply ?? "").trim()) incomplete = "pusta odpowiedź (reply)";
+  else if (!["reminder", "ask_time", "plan", "brief", "research", "chat"].includes(p.intent)) incomplete = "nieznana intencja";
+  return { intent, heard, incomplete };
 }
 
 /** Sprawdza, czy termin nie minął; zwraca też, czy jest bliski (opóźnienie iCal Google). */
@@ -205,9 +249,13 @@ export function intentGenerationConfig(thinkingOff: boolean) {
 /** Tylko do testów. */
 export function resetThinkingSupport(): void { thinkingOffSupported = true; }
 
+/**
+ * Rozpoznanie intencji. `thinking: false` (domyślnie) = szybko, bez „myślenia”;
+ * `thinking: true` = druga, dokładniejsza analiza (model myśli jak zwykle).
+ */
 export async function detectIntent(o: {
-  apiKey: string; model: string; prompt: string; audio?: { base64: string; mime: string };
-}): Promise<Intent> {
+  apiKey: string; model: string; prompt: string; audio?: { base64: string; mime: string }; thinking?: boolean;
+}): Promise<Analysis> {
   const parts: any[] = [{ text: o.prompt }];
   if (o.audio) parts.push({ inline_data: { mime_type: o.audio.mime, data: o.audio.base64 } });
   const call = (thinkingOff: boolean) => fetchRetry(() => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`, {
@@ -216,15 +264,16 @@ export async function detectIntent(o: {
     body: JSON.stringify({ contents: [{ parts }], generationConfig: intentGenerationConfig(thinkingOff) }),
     signal: AbortSignal.timeout(25_000),
   }));
-  let res = await call(thinkingOffSupported);
+  const off = !o.thinking && thinkingOffSupported;
+  let res = await call(off);
   let data: any = await res.json().catch(() => ({}));
-  if (res.status === 400 && thinkingOffSupported) {
+  if (res.status === 400 && off) {
     console.warn("Gemini odrzucił thinkingConfig – ponawiam bez niego:", data?.error?.message);
     thinkingOffSupported = false;
     res = await call(false);
     data = await res.json().catch(() => ({}));
   }
   if (!res.ok) throw new GeminiError(res.status, `HTTP ${res.status} ${data?.error?.message ?? ""}`.trim());
-  const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
-  return parseIntent(text);
+  const text = data?.candidates?.[0]?.content?.parts?.filter((p: any) => !p.thought).map((p: any) => p.text ?? "").join("") ?? "";
+  return analyzeIntent(text, !!o.audio);
 }

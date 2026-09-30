@@ -16,7 +16,7 @@ test("detectIntent: model przyjmuje thinkingConfig → jedno zapytanie", async (
   const bodies: any[] = [];
   globalThis.fetch = (async (_: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return ok({ intent: "brief" }); }) as typeof fetch;
   try {
-    assert.deepEqual(await detectIntent({ apiKey: "k", model: "m", prompt: "p" }), { intent: "brief" });
+    assert.deepEqual((await detectIntent({ apiKey: "k", model: "m", prompt: "p" })).intent, { intent: "brief" });
     assert.equal(bodies.length, 1);
     assert.deepEqual(bodies[0].generationConfig.thinkingConfig, { thinkingBudget: 0 });
   } finally { globalThis.fetch = orig; }
@@ -32,7 +32,7 @@ test("detectIntent: 400 na thinkingConfig → ponowienie bez niego i zapamiętan
     return ok({ intent: "research" });
   }) as typeof fetch;
   try {
-    assert.deepEqual(await detectIntent({ apiKey: "k", model: "m", prompt: "p" }), { intent: "research" });
+    assert.deepEqual((await detectIntent({ apiKey: "k", model: "m", prompt: "p" })).intent, { intent: "research" });
     assert.equal(bodies.length, 2);
     // kolejna wiadomość na tej samej instancji: od razu bez thinkingConfig
     await detectIntent({ apiKey: "k", model: "m", prompt: "p" });

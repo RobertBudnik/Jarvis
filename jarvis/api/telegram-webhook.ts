@@ -9,12 +9,12 @@
 import { env, json } from "../lib/env.js";
 import { safeEqual } from "../lib/auth.js";
 import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
-import { checkWhen, detectIntent, intentPrompt, readUpdate, replyMode, type Incoming, type Intent } from "../lib/assistant.js";
+import { checkWhen, detectIntent, intentPrompt, readUpdate, replyMode, type Analysis, type Incoming, type Intent } from "../lib/assistant.js";
 import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
 import { addViaScript, deleteViaScript, scriptConfig } from "../lib/appscript.js";
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
 import { EXACT_MARK } from "../lib/calendar.js";
-import { geminiErrorMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
+import { geminiErrorMessage, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
 import { briefParts, chatModel, planFor, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
 
@@ -90,17 +90,28 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): P
   const typing = sendTyping({ token: token(), chatId: chatId(), action: mode === "voice" ? "record_voice" : "typing" });
   const nowLabel = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" }).format(now);
   const weekday = new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", weekday: "long" }).format(now);
-  const prompt = intentPrompt({ nowLabel, today, weekday, context: inc.context, text: inc.kind === "text" ? inc.text : null });
+  const promptFor = (hint?: string) =>
+    intentPrompt({ nowLabel, today, weekday, context: inc.context, text: inc.kind === "text" ? inc.text : null, hint });
   let t = Date.now();
   const audio = inc.kind === "voice" ? await downloadFile({ token: token(), fileId: inc.fileId }) : undefined;
   if (audio) tm.download = Date.now() - t;
 
-  let intent: Intent;
+  let analysis: Analysis;
   t = Date.now();
   try {
-    intent = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt, audio });
+    analysis = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt: promptFor(), audio });
     tm.gemini = Date.now() - t;
-    tm.intent = intent.intent;
+    // Niepełna odpowiedź → druga, dokładniejsza analiza TEJ SAMEJ wiadomości/głosówki (z „myśleniem”),
+    // zamiast prosić Roberta o powtórzenie.
+    if (analysis.incomplete) {
+      tm.retry = analysis.incomplete;
+      t = Date.now();
+      const second = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt: promptFor(analysis.incomplete), audio, thinking: true })
+        .catch((e) => { console.error(e); return null; });
+      tm.gemini2 = Date.now() - t;
+      if (second && (!second.incomplete || !analysis.heard)) analysis = { ...second, heard: second.heard || analysis.heard };
+    }
+    tm.intent = analysis.intent.intent;
     await typing;
   } catch (e) {
     tm.gemini = Date.now() - t;
@@ -108,14 +119,20 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): P
     console.error(e);
     return telegram(geminiErrorMessage(e), false, { replyTo: inc.messageId });
   }
+  const intent: Intent = analysis.intent;
+  // Przy głosówce pokazujemy, co Jarvis usłyszał – od razu widać, czy błąd jest w rozpoznaniu mowy.
+  // Linijka idzie tylko do tekstu; głosówka czyta samą odpowiedź.
+  const heard = inc.kind === "voice" && analysis.heard ? heardMessage(analysis.heard) : "";
+  const reply = (html: string, m: "voice" | "text", replyTo?: number, spoken?: string, keyboard?: InlineKeyboard) =>
+    answer(heard + html, m, replyTo, spoken ?? cleanForSpeech(html), keyboard);
 
   switch (intent.intent) {
     case "reminder": {
       const at = warsawToUtc(intent.date, intent.time);
       const when = checkWhen(at, now);
-      if (!when.ok) return answer(`⚠️ ${escapeHtml(when.reason)}`, mode, inc.messageId);
+      if (!when.ok) return reply(`⚠️ ${escapeHtml(when.reason)}`, mode, inc.messageId);
       const cal = calendarBackend();
-      if (!cal) return answer(NOT_CONFIGURED, "text", inc.messageId);
+      if (!cal) return reply(NOT_CONFIGURED, "text", inc.messageId);
       const id = eventIdFor(inc.updateId), title = `${EXACT_MARK} ${intent.text}`;
       const saved = cal.kind === "script"
         ? { id, ...(await addViaScript(cal.script, { id, title, start: at })) }
@@ -124,19 +141,19 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing): P
       const html = reminderSavedMessage({ dateLabel, time: intent.time, text: intent.text, soon: when.soon, duplicate: saved.duplicate });
       const keyboard = { inline_keyboard: [[{ text: UNDO_LABEL, callback_data: `undo:${saved.id}:${Math.round(at.getTime() / 1000)}` }]] };
       const spoken = `Zapisane. ${dateLabel}, o ${intent.time.replace(/^0/, "")}: ${intent.text}.`;
-      return { saved, ...(await answer(html, mode, inc.messageId, spoken, keyboard)) };
+      return { saved, ...(await reply(html, mode, inc.messageId, spoken, keyboard)) };
     }
-    case "ask_time": return answer(escapeHtml(intent.reply), mode, inc.messageId);
+    case "ask_time": return reply(escapeHtml(intent.reply), mode, inc.messageId);
     case "plan": {
       const html = await planFor(intent.date);
-      return answer(html, mode, inc.messageId);
+      return reply(html, mode, inc.messageId);
     }
     case "brief": {
       const b = await briefParts(now);
-      return answer(b.html, mode, inc.messageId, b.spoken);
+      return reply(b.html, mode, inc.messageId, b.spoken);
     }
     case "research": return sendResearch(now, today, false, inc.messageId);
-    case "chat": return answer(escapeHtml(intent.reply), mode, inc.messageId);
+    case "chat": return reply(escapeHtml(intent.reply), mode, inc.messageId);
   }
 }
 

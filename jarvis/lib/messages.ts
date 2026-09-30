@@ -125,3 +125,9 @@ export function geminiErrorMessage(e: unknown): string {
   const detail = e instanceof Error ? e.message : String(e);
   return `⚠️ Nie udało mi się teraz zrozumieć wiadomości (Gemini: ${esc(detail).slice(0, 200)}).\n${commands}`;
 }
+
+/** Pierwsza linijka odpowiedzi na głosówkę: co Jarvis usłyszał. */
+export function heardMessage(heard: string): string {
+  const h = heard.length > 300 ? heard.slice(0, 299) + "…" : heard;
+  return `🎙 <i>Usłyszałem: „${esc(h)}”</i>\n\n`;
+}
