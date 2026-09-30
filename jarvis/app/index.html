@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
+<script>try{var t=localStorage.getItem("jarvis-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <title>Jarvis</title>
 </head>
 <body>
@@ -82,15 +83,69 @@
 
 <main id="settings" class="view" hidden>
   <header class="head"><h1>Ustawienia</h1></header>
+  <p id="store-warn" class="card warn" hidden>Zmiany nie zapiszą się: zaktualizuj skrypt Google (instrukcja w README, „Zapis ustawień”).</p>
+
+  <div class="eyebrow pad">Głos</div>
+  <div class="card form">
+    <div class="field">
+      <label for="s-voice">Głos Jarvisa</label>
+      <div class="row"><select id="s-voice" data-key="voice" class="grow"></select><button type="button" class="link" id="s-voice-test">Odsłuchaj</button></div>
+    </div>
+    <div class="field">
+      <label for="s-style">Styl mówienia</label>
+      <input id="s-style" data-key="style" maxlength="200" placeholder="np. spokojnie i ciepło, jak kamerdyner">
+    </div>
+    <label class="switch-row"><span class="grow">Odpowiadaj głosówkami<small>Brief, przypomnienia, odpowiedzi na głos</small></span><input type="checkbox" role="switch" id="s-voiceMessages" data-key="voiceMessages"></label>
+  </div>
+
+  <div class="eyebrow pad">Harmonogram</div>
+  <div class="card form">
+    <div class="field row between"><label for="s-briefTime">Poranny brief</label><input type="time" id="s-briefTime" data-key="briefTime" class="time-input"></div>
+    <div class="field row between"><label for="s-researchDay">Research</label>
+      <div class="row"><select id="s-researchDay" data-key="researchDay">
+        <option value="1">poniedziałek</option><option value="2">wtorek</option><option value="3">środa</option><option value="4">czwartek</option><option value="5">piątek</option><option value="6">sobota</option><option value="7">niedziela</option>
+      </select><input type="time" id="s-researchTime" data-key="researchTime" class="time-input" aria-label="Godzina researchu"></div></div>
+    <div class="field row between"><label for="s-leadMinutes">Przypomnienie przed wydarzeniem</label>
+      <select id="s-leadMinutes" data-key="leadMinutes"><option value="0">o czasie</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 godz.</option><option value="120">2 godz.</option></select></div>
+    <label class="switch-row"><span class="grow">Przypominaj o wydarzeniach całodniowych</span><input type="checkbox" role="switch" id="s-allDayOn"></label>
+    <div class="field row between" id="allday-row"><label for="s-allDayTime">o godzinie</label><input type="time" id="s-allDayTime" data-key="allDayTime" class="time-input"></div>
+  </div>
+
+  <div class="eyebrow pad">Czat w Telegramie</div>
+  <div class="card form">
+    <label class="switch-row"><span class="grow">Czyść czat po porannym briefie<small>Zostaje brief i przypięty research</small></span><input type="checkbox" role="switch" id="s-cleanup" data-key="cleanup"></label>
+    <button type="button" class="link" id="clear-now">Wyczyść czat teraz</button>
+  </div>
+
+  <div class="eyebrow pad">Personalizacja</div>
+  <div class="card form">
+    <div class="field"><label for="s-userName">Jak Jarvis ma się do Ciebie zwracać</label><input id="s-userName" data-key="userName" maxlength="40"></div>
+    <div class="field"><label for="s-city">Miasto pogody</label><input id="s-city" data-key="city" maxlength="60" enterkeyhint="done"></div>
+  </div>
+
+  <div class="eyebrow pad">Wygląd (ten telefon)</div>
+  <div class="card form">
+    <div class="segmented" role="group" aria-label="Motyw">
+      <button type="button" data-theme-choice="auto">Automatyczny</button>
+      <button type="button" data-theme-choice="light">Jasny</button>
+      <button type="button" data-theme-choice="dark">Czarny</button>
+    </div>
+  </div>
+
+  <div class="eyebrow pad">Połączenia · wkrótce</div>
+  <div class="card form soon">
+    <label class="switch-row"><span class="grow">Jarvis dzwoni przy przypomnieniach<small>Etap 3 – jeszcze nie działa</small></span><input type="checkbox" role="switch" disabled></label>
+    <label class="switch-row"><span class="grow">Poranny brief jako połączenie<small>Etap 3 – jeszcze nie działa</small></span><input type="checkbox" role="switch" disabled></label>
+  </div>
+
   <div class="eyebrow pad">Status</div>
   <ul id="status" class="card list"></ul>
-  <div class="eyebrow pad">Harmonogram</div>
-  <ul id="schedule" class="card list"></ul>
   <div class="card stack">
     <div class="strong">Na ekran początkowy iPhone'a</div>
-    <p class="muted small">Safari → Udostępnij → „Dodaj do ekranu początkowego”. Aplikacja otworzy się wtedy na pełnym ekranie.</p>
+    <p class="muted small">Safari → Udostępnij → „Dodaj do ekranu początkowego”.</p>
   </div>
   <button type="button" class="secondary danger" id="logout">Wyloguj</button>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </main>
 
 <nav id="tabs" class="tabs" hidden>

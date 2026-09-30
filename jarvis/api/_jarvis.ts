@@ -12,7 +12,8 @@ import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
 import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
-import { addViaScript, deleteViaScript, scriptConfig } from "../lib/appscript.js";
+import { addViaScript, deleteViaScript, readStore, saveToStore, scriptConfig } from "../lib/appscript.js";
+import { applySettings, envDefaults } from "../lib/settings.js";
 import { EXACT_MARK } from "../lib/calendar.js";
 import { checkWhen, detectIntent, intentPrompt, type Analysis } from "../lib/assistant.js";
 
@@ -80,12 +81,12 @@ export async function sendResearch(now: Date, today: string, dry: boolean, reply
   return { articles: r.articles, topics: r.topics, pinned, ...sent };
 }
 
-/** Usuwa wiadomości sprzed `beforeId` (oprócz przypiętej), maks. CLEANUP_DEPTH wstecz. */
-export async function cleanupBefore(beforeId: number) {
+/** Usuwa wiadomości sprzed `beforeId` (oprócz przypiętej i `keep`), maks. CLEANUP_DEPTH wstecz. */
+export async function cleanupBefore(beforeId: number, keep: (number | null)[] = []) {
   const token = env("TELEGRAM_BOT_TOKEN"), chatId = env("TELEGRAM_CHAT_ID");
   const pinned = await getPinnedId({ token, chatId }).catch(() => null);
   const depth = Math.min(2000, Math.max(1, Number(env("CLEANUP_DEPTH", "500"))));
-  const batches = idsToDelete(beforeId, [pinned], depth);
+  const batches = idsToDelete(beforeId, [pinned, ...keep], depth);
   const started = Date.now();
   const modes: string[] = [];
   let done = 0;
@@ -173,4 +174,58 @@ export async function analyzeMessage(o: {
     o.tm.intent = "error";
     throw e;
   }
+}
+
+// ---------- ustawienia z aplikacji (schowek Apps Script) ----------
+
+const DEFAULTS = envDefaults(process.env); // zmienne z Vercela – wartości domyślne
+let cache: { at: number; settings: Record<string, unknown>; state: Record<string, unknown> } | null = null;
+const CACHE_MS = 60_000;
+
+/**
+ * Nakłada ustawienia z aplikacji na process.env (cache 60 s). Wołane na początku każdego endpointu.
+ * Brak skryptu albo błąd → zostają zmienne z Vercela; nic się nie psuje.
+ */
+export async function loadSettings(force = false): Promise<{ settings: Record<string, unknown>; state: Record<string, unknown>; stored: boolean }> {
+  const script = scriptConfig(process.env);
+  if (!script) { applySettings(process.env, DEFAULTS, {}); return { settings: {}, state: {}, stored: false }; }
+  if (force || !cache || Date.now() - cache.at > CACHE_MS) {
+    try {
+      const store = await readStore(script);
+      cache = { at: Date.now(), ...store };
+    } catch (e) {
+      console.error("ustawienia: nie udało się odczytać – zostają wartości z Vercela", e);
+      if (!cache) cache = { at: Date.now() - CACHE_MS + 10_000, settings: {}, state: {} }; // spróbuj ponownie za ~10 s
+    }
+  }
+  applySettings(process.env, DEFAULTS, cache.settings);
+  return { settings: cache.settings, state: cache.state, stored: true };
+}
+
+/** Zapis ustawień z aplikacji (już zwalidowanych) + natychmiastowe nałożenie. */
+export async function storeSettings(changes: Record<string, unknown>): Promise<void> {
+  const script = scriptConfig(process.env);
+  if (!script) throw new Error("Zapis ustawień wymaga skryptu Apps Script (APPS_SCRIPT_URL + APPS_SCRIPT_SECRET).");
+  const store = await saveToStore(script, "settings", changes);
+  cache = { at: Date.now(), ...store };
+  applySettings(process.env, DEFAULTS, cache.settings);
+}
+
+/** Mały stan Jarvisa (np. numer porannego briefu dla /clear). Błąd tylko logujemy. */
+export async function storeState(changes: Record<string, unknown>): Promise<void> {
+  const script = scriptConfig(process.env);
+  if (!script) return;
+  try {
+    const store = await saveToStore(script, "state", changes);
+    cache = { at: Date.now(), ...store };
+  } catch (e) { console.error("stan: zapis nieudany", e); }
+}
+
+/**
+ * /clear: czyści czat od `fromId` w dół (łącznie z nim), zostawia ostatni poranny brief i przypięty research.
+ */
+export async function clearChat(fromId: number) {
+  const { state } = await loadSettings(true);
+  const brief = Number(state.lastBriefId) || null;
+  return { keptBrief: brief, ...(await cleanupBefore(fromId + 1, [brief])) };
 }

@@ -9,6 +9,7 @@
 //
 // Adres jest publiczny, ale bez poprawnego SECRET skrypt nic nie robi.
 // Usuwa wyłącznie wydarzenia, które sam dodał (oznaczone tagiem jarvisId).
+// Trzyma też ustawienia Jarvisa zmieniane w aplikacji (PropertiesService – darmowy schowek skryptu).
 
 const SECRET = "WKLEJ_TUTAJ_APPS_SCRIPT_SECRET";
 const TAG = "jarvisId";
@@ -19,6 +20,20 @@ function doGet(e) {
     if (!SECRET || SECRET.indexOf("WKLEJ") === 0 || p.secret !== SECRET) return out({ ok: false, error: "unauthorized" });
     const cal = CalendarApp.getDefaultCalendar();
     if (p.action === "ping") return out({ ok: true, calendar: cal.getName() });
+
+    // Ustawienia Jarvisa (zmieniane w aplikacji) i jego mały stan (np. numer porannego briefu) – w schowku skryptu.
+    if (p.action === "store") return out({ ok: true, store: readStore() });
+    if (p.action === "savesettings" || p.action === "savestate") {
+      const data = JSON.parse(String(p.data || "{}"));
+      if (!data || typeof data !== "object" || Array.isArray(data)) return out({ ok: false, error: "bad data" });
+      const store = readStore();
+      const key = p.action === "savesettings" ? "settings" : "state";
+      Object.keys(data).forEach(function (k) {
+        if (data[k] === null) delete store[key][k]; else store[key][k] = data[k];
+      });
+      PropertiesService.getScriptProperties().setProperty("jarvis", JSON.stringify(store));
+      return out({ ok: true, store: store });
+    }
 
     const id = String(p.id || "");
     const start = new Date(Number(p.start)); // dokładny moment (ms od 1970, UTC) – strefa skryptu nie ma znaczenia
@@ -50,6 +65,15 @@ function doGet(e) {
   } catch (err) {
     return out({ ok: false, error: String(err) });
   }
+}
+
+function readStore() {
+  let s = null;
+  try { s = JSON.parse(PropertiesService.getScriptProperties().getProperty("jarvis") || "null"); } catch (e) { s = null; }
+  if (!s || typeof s !== "object") s = {};
+  if (!s.settings || typeof s.settings !== "object") s.settings = {};
+  if (!s.state || typeof s.state !== "object") s.state = {};
+  return s;
 }
 
 function out(o) {

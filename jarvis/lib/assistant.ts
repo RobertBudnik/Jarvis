@@ -3,7 +3,7 @@
 
 // ---------- update z Telegrama ----------
 
-export type Command = "plan" | "jutro" | "brief" | "research" | "help" | "app" | "unknown";
+export type Command = "plan" | "jutro" | "brief" | "research" | "help" | "app" | "clear" | "unknown";
 
 /** Komendy w menu Telegrama (po wpisaniu „/”). Nazwy tylko a–z, 0–9, _ – wymóg Telegrama. */
 export const MENU_COMMANDS: { command: string; description: string }[] = [
@@ -11,6 +11,7 @@ export const MENU_COMMANDS: { command: string; description: string }[] = [
   { command: "jutro", description: "Plan na jutro" },
   { command: "brief", description: "Brief teraz: pogoda + plan dnia" },
   { command: "research", description: "Tematy tygodnia z AI i cyberbezpieczeństwa (też /tematy)" },
+  { command: "clear", description: "Wyczyść czat – zostaje poranny brief i przypięty research" },
   { command: "app", description: "Zaloguj się do aplikacji Jarvisa na telefonie" },
   { command: "help", description: "Pomoc, harmonogram i status (też /pomoc)" },
 ];
@@ -22,6 +23,7 @@ const ALIASES: Record<string, Command> = {
   research: "research", tematy: "research",
   help: "help", start: "help", pomoc: "help",
   app: "app", aplikacja: "app", zaloguj: "app",
+  clear: "clear", wyczysc: "clear", czysc: "clear",
 };
 
 /** „Dziś” → „dzis”: małe litery, bez polskich znaków. */

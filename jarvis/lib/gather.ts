@@ -8,6 +8,7 @@ export interface BriefInput {
   weather: { description: string; tempMin: number; tempMax: number; rainChance: number } | null;
   events: { time: string | null; title: string }[] | null; // null = kalendarz niepodpięty/niedostępny
   userName: string;
+  city?: string;
 }
 
 export async function gatherBrief(now: Date): Promise<BriefInput> {
@@ -25,5 +26,6 @@ export async function gatherBrief(now: Date): Promise<BriefInput> {
     weather,
     events,
     userName: process.env.USER_NAME || "Robercie",
+    city: process.env.WEATHER_CITY || "Poznań",
   };
 }
