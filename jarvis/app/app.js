@@ -157,6 +157,7 @@ async function save(changes) {
     fillSettings(d.settings);
     dash = null; // pulpit pobierze świeże dane (np. nowe miasto)
     toast("Zapisano ✓");
+    renderStatus();
   } catch (err) {
     if (settings) fillSettings(settings); // przywróć poprzednią wartość w formularzu
     toast(err.message, true);
@@ -201,8 +202,16 @@ async function loadSettings() {
     $("store-warn").hidden = d.stored;
     fillSettings(d.settings);
   } catch { return; }
+  await renderStatus();
+}
+
+let liveInfo = null;
+// Status konfiguracji. Głosówki i czyszczenie bierzemy z ustawień (świeże po zapisie),
+// resztę z pulpitu. Wywoływane przy wejściu w Ustawienia i po każdym zapisie.
+async function renderStatus() {
   try { dash = dash || await api("GET", { a: "dashboard" }); } catch { return; }
-  const c = dash.config;
+  const c = { ...dash.config };
+  if (settings) { c.voice = settings.voiceMessages; c.voiceName = settings.voice; c.cleanup = settings.cleanup; }
   const rows = [
     [c.voice ? `Głosówki włączone · ${c.voiceName}` : "Głosówki wyłączone", c.voice],
     ["Kalendarz w briefie", c.calendarRead],
@@ -210,8 +219,9 @@ async function loadSettings() {
     ["Gemini (rozmowa, research, głos)", c.gemini],
     ["Poranne czyszczenie czatu", c.cleanup],
   ];
-  const liveInfo = await api("GET", { a: "live", check: "1" }).catch(() => ({ available: false }));
-  rows.push([liveInfo.available ? `Rozmowa na żywo · ${liveInfo.model}` : `Rozmowa na żywo${liveInfo.reason ? ` – ${liveInfo.reason}` : ""}`, liveInfo.available]);
+  const live = liveInfo || await api("GET", { a: "live", check: "1" }).catch(() => ({ available: false }));
+  if (live.available) liveInfo = live; // działający model nie zmienia się co zapis – nie pytamy ponownie
+  rows.push([live.available ? `Rozmowa na żywo · ${live.model}` : `Rozmowa na żywo${live.reason ? ` – ${live.reason}` : ""}`, live.available]);
   $("status").replaceChildren(...rows.map(([label, ok]) => { const li = el("li"); li.append(el("span", "grow", label), el("span", "muted", ok ? "✓" : "—")); return li; }));
 }
 
