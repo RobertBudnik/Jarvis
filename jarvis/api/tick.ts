@@ -26,7 +26,7 @@ import { reminderMessage } from "../lib/messages.js";
 import { setMyCommands, setWebhook } from "../lib/telegram.js";
 import { MENU_COMMANDS } from "../lib/assistant.js";
 import { spokenReminder } from "../lib/spoken.js";
-import { briefParts, cleanupBefore, sendResearch, telegram, voiceOrText } from "./_jarvis.js";
+import { briefParts, cleanupBefore, loadSettings, sendResearch, storeState, telegram, voiceOrText } from "./_jarvis.js";
 
 async function brief(now: Date, dry: boolean) {
   const b = await briefParts(now);
@@ -101,6 +101,7 @@ export async function GET(request: Request): Promise<Response> {
   const bearer = request.headers.get("authorization")?.replace(/^Bearer /, "");
   if (!safeEqual(bearer, secret) && !safeEqual(q.get("key"), secret)) return json(401, { error: "unauthorized" });
 
+  await loadSettings(); // ustawienia z aplikacji (godziny, głos…) nałożone na zmienne z Vercela
   const dry = q.get("dry") === "1";
   const send = q.get("send");
   const now = new Date();
@@ -118,7 +119,7 @@ export async function GET(request: Request): Promise<Response> {
     if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) {
       // Najpierw brief (poznajemy jego numer), potem czyszczenie wszystkiego sprzed niego.
       let briefId: number | null = null;
-      tasks.push(["brief", async () => { const r: any = await brief(now, dry); briefId = typeof r?.sent === "number" ? r.sent : null; return r; }]);
+      tasks.push(["brief", async () => { const r: any = await brief(now, dry); briefId = typeof r?.sent === "number" ? r.sent : null; if (briefId) await storeState({ lastBriefId: briefId }); return r; }]);
       if (cleanupEnabled()) tasks.push(["cleanup", () => cleanup(briefId, dry)]);
     }
     tasks.push(["reminders", () => reminders(w, dry)]);

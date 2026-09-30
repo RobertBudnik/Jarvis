@@ -62,7 +62,7 @@ async function loadDashboard() {
   $("date").textContent = dash.dateLabel || "";
   $("greeting").textContent = `${hour < 12 ? "Dzień dobry" : hour < 18 ? "Cześć" : "Dobry wieczór"}, ${dash.userName || "Robercie"}`;
   const w = dash.weather;
-  $("w-main").textContent = w ? `Poznań · ${w.description}` : "Pogoda: brak danych";
+  $("w-main").textContent = w ? `${dash.city || "Poznań"} · ${w.description}` : "Pogoda: brak danych";
   $("w-sub").textContent = w ? `${w.tempMin}–${w.tempMax}°C · opady ${w.rainChance}%${w.rainChance >= 50 ? " · weź parasol" : ""}` : "";
   $("w-temp").textContent = w ? `${w.tempMax}°` : "";
   const list = $("events");
@@ -110,8 +110,96 @@ $("action-close").addEventListener("click", () => { $("action-result").hidden = 
 $("action-play").addEventListener("click", () => { if (actionAudio) { actionAudio.currentTime = 0; actionAudio.play().catch(() => {}); } });
 
 // ---------- ustawienia ----------
+let settings = null;
+
+function toast(text, isError = false) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.toggle("err", isError);
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, isError ? 4000 : 1600);
+}
+
+// Motyw – tylko na tym telefonie (localStorage), bez serwera.
+function getTheme() { try { return localStorage.getItem("jarvis-theme") || "auto"; } catch { return "auto"; } }
+function setTheme(t) {
+  try { if (t === "auto") localStorage.removeItem("jarvis-theme"); else localStorage.setItem("jarvis-theme", t); } catch {}
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  for (const b of document.querySelectorAll("[data-theme-choice]")) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === t));
+}
+for (const b of document.querySelectorAll("[data-theme-choice]")) b.addEventListener("click", () => setTheme(b.dataset.themeChoice));
+
+function fillSettings(s) {
+  settings = s;
+  $("s-voice").value = s.voice;
+  $("s-style").value = s.style;
+  $("s-voiceMessages").checked = s.voiceMessages;
+  $("s-briefTime").value = s.briefTime;
+  $("s-researchDay").value = String(s.researchDay);
+  $("s-researchTime").value = s.researchTime;
+  const lead = $("s-leadMinutes");
+  if (![...lead.options].some((o) => o.value === String(s.leadMinutes))) lead.append(new Option(`${s.leadMinutes} min`, String(s.leadMinutes)));
+  lead.value = String(s.leadMinutes);
+  $("s-allDayOn").checked = !!s.allDayTime;
+  $("s-allDayTime").value = s.allDayTime || "09:00";
+  $("allday-row").hidden = !s.allDayTime;
+  $("s-cleanup").checked = s.cleanup;
+  $("s-userName").value = s.userName;
+  $("s-city").value = s.city;
+}
+
+async function save(changes) {
+  try {
+    const d = await api("POST", { a: "saveSettings", changes });
+    fillSettings(d.settings);
+    dash = null; // pulpit pobierze świeże dane (np. nowe miasto)
+    toast("Zapisano ✓");
+  } catch (err) {
+    if (settings) fillSettings(settings); // przywróć poprzednią wartość w formularzu
+    toast(err.message, true);
+  }
+}
+
+function valueOf(input) {
+  if (input.type === "checkbox") return input.checked;
+  if (input.dataset.key === "researchDay" || input.dataset.key === "leadMinutes") return Number(input.value);
+  return input.value;
+}
+for (const input of document.querySelectorAll("#settings [data-key]")) {
+  input.addEventListener("change", () => {
+    const key = input.dataset.key;
+    if (key === "allDayTime" && !$("s-allDayOn").checked) return;
+    if (settings && String(settings[key]) === String(valueOf(input))) return;
+    save({ [key]: valueOf(input) });
+  });
+}
+$("s-allDayOn").addEventListener("change", () => {
+  $("allday-row").hidden = !$("s-allDayOn").checked;
+  save({ allDayTime: $("s-allDayOn").checked ? $("s-allDayTime").value || "09:00" : "" });
+});
+$("s-voice-test").addEventListener("click", async () => {
+  const btn = $("s-voice-test");
+  btn.disabled = true; btn.textContent = "Generuję…";
+  try { const d = await api("POST", { a: "voiceSample", voice: $("s-voice").value }); audioFrom(d.audio).play().catch(() => toast("Dotknij jeszcze raz, by odtworzyć", true)); }
+  catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Odsłuchaj"; }
+});
+$("clear-now").addEventListener("click", async () => {
+  if (!confirm("Wyczyścić czat w Telegramie? Zostanie poranny brief i przypięty research.")) return;
+  try { const d = await api("POST", { a: "clear" }); toast(d.text); } catch (err) { toast(err.message, true); }
+});
+
 async function loadSettings() {
-  if (!dash) { try { dash = await api("GET", { a: "dashboard" }); } catch { return; } }
+  setTheme(getTheme());
+  try {
+    const d = await api("GET", { a: "settings" });
+    const sel = $("s-voice");
+    if (!sel.options.length) for (const v of d.voices) sel.append(new Option(v, v));
+    $("store-warn").hidden = d.stored;
+    fillSettings(d.settings);
+  } catch { return; }
+  try { dash = dash || await api("GET", { a: "dashboard" }); } catch { return; }
   const c = dash.config;
   const rows = [
     [c.voice ? `Głosówki włączone · ${c.voiceName}` : "Głosówki wyłączone", c.voice],
@@ -121,9 +209,6 @@ async function loadSettings() {
     ["Poranne czyszczenie czatu", c.cleanup],
   ];
   $("status").replaceChildren(...rows.map(([label, ok]) => { const li = el("li"); li.append(el("span", "grow", label), el("span", "muted", ok ? "✓" : "—")); return li; }));
-  const days = ["", "poniedziałki", "wtorki", "środy", "czwartki", "piątki", "soboty", "niedziele"];
-  const sched = [["Poranny brief", c.briefTime], ["Research", `${days[c.researchDay] || c.researchDay} ${c.researchTime}`], ["Przypomnienie przed wydarzeniem", `${c.leadMinutes} min`]];
-  $("schedule").replaceChildren(...sched.map(([a, b]) => { const li = el("li"); li.append(el("span", "grow", a), el("span", "muted", b)); return li; }));
 }
 
 // ---------- rozmowa ----------

@@ -46,3 +46,15 @@ export async function fetchWeather(lat: string, lon: string): Promise<Weather> {
   if (!res.ok) throw new Error(`Open-Meteo: HTTP ${res.status}`);
   return parseForecast(await res.json());
 }
+
+/** Miasto → współrzędne (darmowe geokodowanie Open-Meteo, bez klucza). */
+export async function geocodeCity(name: string): Promise<{ name: string; lat: number; lon: number } | null> {
+  const url = new URL("https://geocoding-api.open-meteo.com/v1/search");
+  url.searchParams.set("name", name);
+  url.searchParams.set("count", "1");
+  url.searchParams.set("language", "pl");
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`Open-Meteo geokodowanie: HTTP ${res.status}`);
+  const r = (await res.json())?.results?.[0];
+  return r && Number.isFinite(r.latitude) && Number.isFinite(r.longitude) ? { name: String(r.name), lat: r.latitude, lon: r.longitude } : null;
+}

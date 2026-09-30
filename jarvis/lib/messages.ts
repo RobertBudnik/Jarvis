@@ -80,6 +80,7 @@ export function helpMessage(c: HelpConfig): string {
     "<b>Komendy</b> (działają nawet bez Gemini)",
     "/plan (/dziś) – plan na dziś · /jutro – plan na jutro",
     "/brief – brief teraz · /research (/tematy) – tematy tygodnia · /help (/pomoc) – ta pomoc",
+    "/clear (/wyczyść) – czyści czat, zostaje poranny brief i przypięty research",
     "/app – logowanie do aplikacji Jarvisa na telefonie",
     "Wpisz „/”, a Telegram pokaże menu komend.",
     "",
@@ -115,7 +116,7 @@ export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpCo
 }
 
 export function unknownCommandMessage(raw: string): string {
-  return `❓ Nie znam komendy /${esc(raw.slice(0, 40))}.\nDostępne: /plan, /jutro, /brief, /research, /help`;
+  return `❓ Nie znam komendy /${esc(raw.slice(0, 40))}.\nDostępne: /plan, /jutro, /brief, /research, /clear, /help`;
 }
 
 /** Odpowiedź, gdy Gemini zawiedzie. 503/429 (przeciążenie, limit) → ludzki komunikat zamiast surowego błędu. */

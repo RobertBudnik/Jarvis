@@ -106,6 +106,15 @@ rozmowa „trzymaj kulę i mów” (albo pisz) z odpowiedzią głosem, zapis prz
 Sesja trwa 90 dni (ciasteczko podpisane kluczem z `CRON_SECRET` – zmiana `CRON_SECRET` wylogowuje). Bez nowych zmiennych.
 Kod: `app/` (HTML/CSS/JS bez budowania), `api/app.ts` (jeden endpoint), `lib/session.ts`.
 
+### Ustawienia w aplikacji
+
+Głos (z „Odsłuchaj”), styl mówienia, głosówki, godzina briefu, dzień i godzina researchu, wyprzedzenie przypomnień,
+wydarzenia całodniowe, poranne czyszczenie, imię, miasto pogody i motyw (tylko ten telefon). Zmiany zapisują się od razu
+w schowku Twojego skryptu Apps Script (`PropertiesService`) – zmienne w Vercelu są wartościami domyślnymi.
+**Wymaga aktualnej wersji `apps-script/Code.gs`**: wklej ją (z Twoim SECRET) i **Wdróż → Zarządzaj wdrożeniami → ✏️ → Nowa wersja → Wdróż**.
+
+`/clear` (albo „Wyczyść czat teraz” w ustawieniach) czyści czat od razu – zostaje ostatni poranny brief i przypięty research.
+
 ## Testy po wdrożeniu (w przeglądarce)
 
 Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:

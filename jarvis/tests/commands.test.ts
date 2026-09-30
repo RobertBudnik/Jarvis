@@ -35,7 +35,7 @@ test("komendy: /plan jutro = jutro, nieznane, nie-komendy", () => {
 test("nieznana komenda: krótka odpowiedź z escapowaniem", () => {
   const m = unknownCommandMessage("<b>x");
   assert.match(m, /Nie znam komendy \/&lt;b&gt;x/);
-  assert.match(m, /\/plan, \/jutro, \/brief, \/research, \/help/);
+  assert.match(m, /\/plan, \/jutro, \/brief, \/research, \/clear, \/help/);
   assert.ok(m.split("\n").length <= 2);
   assert.match(helpMessage(helpConfigFromEnv({})), /\/dziś/);
 });
@@ -54,7 +54,7 @@ test("menu komend: nazwy zgodne z wymogami Telegrama, wysyłka setMyCommands", a
   try {
     await setMyCommands({ token: "T", commands: MENU_COMMANDS });
     assert.equal(sent.method, "setMyCommands");
-    assert.deepEqual(sent.body.commands.map((c: any) => c.command), ["plan", "jutro", "brief", "research", "app", "help"]);
+    assert.deepEqual(sent.body.commands.map((c: any) => c.command), ["plan", "jutro", "brief", "research", "clear", "app", "help"]);
   } finally {
     globalThis.fetch = orig;
   }

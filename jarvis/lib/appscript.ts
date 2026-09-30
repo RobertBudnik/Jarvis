@@ -33,3 +33,17 @@ export async function deleteViaScript(c: ScriptConfig, o: { id: string; start: D
 export async function pingScript(c: ScriptConfig): Promise<string> {
   return String((await call(c, { action: "ping" })).calendar ?? "");
 }
+
+export interface ScriptStore { settings: Record<string, unknown>; state: Record<string, unknown> }
+
+/** Ustawienia (z aplikacji) i stan Jarvisa zapisane w schowku skryptu. */
+export async function readStore(c: ScriptConfig): Promise<ScriptStore> {
+  const d = await call(c, { action: "store" });
+  return { settings: d.store?.settings ?? {}, state: d.store?.state ?? {} };
+}
+
+/** Zapisuje zmienione pola (null = usuń, wróć do wartości z Vercela). */
+export async function saveToStore(c: ScriptConfig, kind: "settings" | "state", data: Record<string, unknown>): Promise<ScriptStore> {
+  const d = await call(c, { action: kind === "settings" ? "savesettings" : "savestate", data: JSON.stringify(data) });
+  return { settings: d.store?.settings ?? {}, state: d.store?.state ?? {} };
+}

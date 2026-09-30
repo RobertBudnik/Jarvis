@@ -3,6 +3,7 @@
 
 interface SpokenBrief {
   userName: string;
+  city?: string;
   dateLabel: string;
   weather: { description: string; tempMin: number; tempMax: number; rainChance: number } | null;
   events: { time: string | null; title: string }[] | null;
@@ -33,7 +34,7 @@ export function spokenBrief(b: SpokenBrief): string {
   const parts = [`Dzień dobry, ${b.userName}. Dziś ${b.dateLabel}.`];
   if (b.weather) {
     const w = b.weather;
-    parts.push(`Pogoda w Poznaniu: ${w.description}, od ${w.tempMin} do ${degrees(w.tempMax)}, szansa opadów ${w.rainChance} procent.`);
+    parts.push(`Pogoda${!b.city || b.city === "Poznań" ? " w Poznaniu" : ` – ${b.city}`}: ${w.description}, od ${w.tempMin} do ${degrees(w.tempMax)}, szansa opadów ${w.rainChance} procent.`);
     if (w.rainChance >= 50) parts.push("Weź parasol.");
   } else {
     parts.push("Nie udało mi się sprawdzić pogody.");

@@ -14,7 +14,7 @@ import { readUpdate, replyMode, type Analysis, type Incoming, type Intent } from
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
 import { appLoginMessage, geminiErrorMessage, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
-import { analyzeMessage, briefParts, calendarBackend, NOT_CONFIGURED, planFor, saveReminder, sendResearch, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
+import { analyzeMessage, briefParts, calendarBackend, clearChat, loadSettings, NOT_CONFIGURED, planFor, saveReminder, sendResearch, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
 
 const token = () => env("TELEGRAM_BOT_TOKEN");
 const chatId = () => env("TELEGRAM_CHAT_ID");
@@ -58,6 +58,7 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
         return sendResearch(now, today, false, inc.messageId);
       }
       case "help": return telegram(helpMessage(helpConfigFromEnv(process.env)), false, { replyTo: inc.messageId });
+      case "clear": return clearChat(inc.messageId); // bez odpowiedzi – czat ma zostać czysty
       case "app": {
         const secret = env("CRON_SECRET");
         const link = `${origin}/api/app?a=login&t=${encodeURIComponent(loginToken(secret))}`;
@@ -124,6 +125,7 @@ export async function POST(request: Request): Promise<Response> {
   const update = await request.json().catch(() => null);
   const inc = readUpdate(update, env("TELEGRAM_CHAT_ID"));
   if (inc.kind === "ignore") return json(200, { ignored: inc.reason });
+  await loadSettings();
   const started = Date.now();
   const tm: Timing = { jarvis: "timing", kind: inc.kind };
   try {
