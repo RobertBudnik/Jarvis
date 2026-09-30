@@ -20,7 +20,7 @@ async function withFetch(responses: (() => Response)[], fn: () => Promise<void>)
 test("rozmowa: 503 → ponowienie → sukces", async () => {
   resetThinkingSupport();
   const calls = await withFetch([busy, () => ok('{"intent":"brief"}')], async () => {
-    assert.deepEqual(await detectIntent({ apiKey: "k", model: "m", prompt: "p" }), { intent: "brief" });
+    assert.deepEqual((await detectIntent({ apiKey: "k", model: "m", prompt: "p" })).intent, { intent: "brief" });
   });
   assert.equal(calls, 2);
 });
