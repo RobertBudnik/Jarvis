@@ -94,6 +94,18 @@ Po zmianie kodu skryptu: **Wdróż → Zarządzaj wdrożeniami → ✏️ → We
 Klucz JSON daje dostęp do Twojego kalendarza – trzymaj go tylko w Vercelu. Wiadomości i nagrania trafiają do Gemini
 (plan darmowy – Google może ich używać do ulepszania modeli).
 
+## Aplikacja na telefon (etap 1)
+
+`https://jarvis-yr5y.vercel.app/app/` – pulpit dnia (pogoda, plan, przypięty research, „Brief teraz”, „Plan na jutro”),
+rozmowa „trzymaj kulę i mów” (albo pisz) z odpowiedzią głosem, zapis przypomnień z „Cofnij”, ustawienia. Jasny/czarny motyw z iPhone'a.
+
+1. Napisz do bota `/app` → link logowania + 8-znakowy kod (ważne ok. 10 min).
+2. Otwórz link w Safari → **Udostępnij → Dodaj do ekranu początkowego**.
+3. Jeśli aplikacja z ekranu początkowego poprosi o logowanie – wpisz kod (albo napisz `/app` po nowy).
+
+Sesja trwa 90 dni (ciasteczko podpisane kluczem z `CRON_SECRET` – zmiana `CRON_SECRET` wylogowuje). Bez nowych zmiennych.
+Kod: `app/` (HTML/CSS/JS bez budowania), `api/app.ts` (jeden endpoint), `lib/session.ts`.
+
 ## Testy po wdrożeniu (w przeglądarce)
 
 Zamień `ADRES` na adres z Vercela, a `SEKRET` na swój `CRON_SECRET`:

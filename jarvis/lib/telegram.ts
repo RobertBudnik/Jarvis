@@ -57,6 +57,42 @@ export async function deleteMessages(opts: { token: string; chatId: string; ids:
   }
 }
 
+export interface PinnedResearch { title: string; topics: { title: string; angle: string; source: string; url: string }[] }
+
+/**
+ * Research z przypiętej wiadomości (format researchMessage): bloki „N. tytuł / kąt / źródło →”,
+ * link bierzemy z encji text_link nad „źródło →”. Offsety encji to jednostki UTF-16 – jak indeksy w JS.
+ */
+export function parsePinnedResearch(msg: { text?: string; entities?: { type: string; offset: number; length: number; url?: string }[] } | null | undefined): PinnedResearch | null {
+  const text = msg?.text ?? "";
+  if (!text.includes("Tematy tygodnia")) return null;
+  const links = (msg?.entities ?? []).filter((e) => e.type === "text_link" && e.url);
+  const topics: PinnedResearch["topics"] = [];
+  let pos = 0;
+  for (const block of text.split("\n\n")) {
+    const start = text.indexOf(block, pos);
+    pos = start + block.length;
+    const lines = block.split("\n");
+    const m = lines[0].match(/^\d+\.\s+(.*)$/);
+    if (!m) continue;
+    const linkLine = lines.length > 1 ? lines[lines.length - 1] : "";
+    const linkStart = start + block.lastIndexOf(linkLine);
+    const link = links.find((e) => e.offset >= start && e.offset <= linkStart + linkLine.length);
+    topics.push({
+      title: m[1].trim(),
+      angle: lines.slice(1, link ? -1 : undefined).join(" ").trim(),
+      source: link ? linkLine.replace(/\s*→\s*$/, "").trim() : "",
+      url: link?.url ?? "",
+    });
+  }
+  return topics.length ? { title: text.split("\n")[0].replace(/^\S+\s*/, "").trim(), topics } : null;
+}
+
+export async function getPinnedMessage(opts: { token: string; chatId: string }): Promise<any | null> {
+  const chat = await api(opts.token, "getChat", { chat_id: opts.chatId });
+  return chat?.pinned_message ?? null;
+}
+
 export async function getPinnedId(opts: { token: string; chatId: string }): Promise<number | null> {
   const chat = await api(opts.token, "getChat", { chat_id: opts.chatId });
   return chat?.pinned_message?.message_id ?? null;

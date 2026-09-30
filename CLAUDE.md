@@ -10,7 +10,8 @@ Jesteś asystentem programistycznym przy projekcie Jarvis – osobistym agencie 
 4. Wiadomości głosowe (najnowsza zmiana): brief i przypomnienia jako głosówka Telegram + tekst w podpisie. Gemini TTS (`gemini-3.8-flash-tts`, endpoint `v1beta/interactions`) → WAV 24 kHz → MP3 (`@breezystack/lamejs`, czysty JS) → `sendVoice`. Błąd TTS → zwykły tekst.
 5. Rozmowa na Telegramie (webhook bota): tekst/głos → Gemini rozpoznaje intencję (przypomnienie, dopytanie o godzinę, plan dnia, brief, research, wolna rozmowa). Przypomnienie → wydarzenie „⏰ …” w głównym kalendarzu Google przez Google Apps Script (`apps-script/Code.gs`, działa jako Robert; `APPS_SCRIPT_URL` + `APPS_SCRIPT_SECRET`) albo – gdy skryptu brak – konto serwisowe (JWT przez `node:crypto`) + przycisk „Cofnij” (`undo:<id>:<start w s>`). Głos na głos, tekst na tekst. Bez pamięci – kontekst = wiadomość, na którą Robert odpowiada. Komendy bez AI: /plan (/dziś, „/plan jutro”), /jutro, /brief, /research (/tematy), /help (/start, /pomoc); nieznana komenda → krótka lista. Menu komend (setMyCommands) ustawia `send=setwebhook`.
 6. Poranne czyszczenie czatu: zaraz po briefie usuwane jest wszystko sprzed briefu (zakres numerów wiadomości, `deleteMessages` po 100, fallback pojedynczo, limit 20 s) oprócz przypiętej wiadomości. Research (cron i na żądanie) jest automatycznie przypinany. Brak briefu = brak czyszczenia. `CLEANUP=0` wyłącza. `/help` = komendy, harmonogram, status konfiguracji.
-7. Bez telefonów – Robert zdecydował: zostają głosówki. Bland AI świadomie nie jest zaimplementowany.
+7. Aplikacja na telefon (etap 1, PWA): `/app/` – pulpit (pogoda, plan, przypięty research z `getChat`), rozmowa „trzymaj i mów”/pisz (ta sama analiza co Telegram – `analyzeMessage` w `api/_jarvis.ts`, głos na głos), przypomnienia + Cofnij, ustawienia. Logowanie: `/app` w Telegramie → link (10 min) + 8-znakowy kod; sesja 90 dni w ciasteczku HttpOnly (HMAC z `CRON_SECRET`, `lib/session.ts`). Etap 2: rozmowa na żywo (Gemini Live), etap 3: „Jarvis dzwoni” (Web Push). Projekt ekranów: artefakt „Jarvis – aplikacja iPhone”.
+8. Bez telefonów – Robert zdecydował: zostają głosówki. Bland AI świadomie nie jest zaimplementowany.
 
 Wszystko na darmowych planach: Vercel Hobby, cron-job.org, Telegram Bot API, Gemini API (free tier), Open-Meteo. Bez bazy danych (Robert nie chce Supabase w tym projekcie – to osobny projekt, nie ruszać innych jego projektów).
 
@@ -40,8 +41,10 @@ Kod projektu leży w podfolderze `jarvis/` repozytorium (na Vercelu Root Directo
 
 - `api/tick.ts` – cron (brief, przypomnienia, research, testy `send=`, `send=setwebhook`).
 - `api/telegram-webhook.ts` – rozmowa z Jarvisem.
+- `api/app.ts` – aplikacja (jeden endpoint, akcja w `a`: login, dashboard, talk, action, undo, logout).
+- `app/` – frontend aplikacji (index.html, app.css, app.js, manifest, ikona), serwowany pod `/app/`.
 - `api/_jarvis.ts` – wspólne kroki (głos/tekst, brief, research, plan); „_” = Vercel nie robi z tego endpointu.
-- `lib/`: `time`, `calendar`, `weather`, `gather` (zbiera brief), `messages` (HTML Telegram), `spoken` (tekst do czytania), `tts` (Gemini TTS + MP3), `telegram` (sendMessage/sendVoice), `news` (RSS), `gemini` (wybór tematów), `assistant` (update'y Telegrama, intencje, walidacja), `google` (Calendar API, konto serwisowe), `appscript` (zapis przez Apps Script), `cleanup` (zakres numerów do usunięcia), `auth` (porównanie sekretów), `env`. Stara wersja płatna (Vapi + Twilio) została usunięta – jest w historii gita.
+- `lib/`: `time`, `calendar`, `weather`, `gather` (zbiera brief), `messages` (HTML Telegram), `spoken` (tekst do czytania), `tts` (Gemini TTS + MP3), `telegram` (sendMessage/sendVoice), `news` (RSS), `gemini` (wybór tematów), `assistant` (update'y Telegrama, intencje, walidacja), `google` (Calendar API, konto serwisowe), `appscript` (zapis przez Apps Script), `cleanup` (zakres numerów do usunięcia), `session` (logowanie do aplikacji), `auth` (porównanie sekretów), `env`. Stara wersja płatna (Vapi + Twilio) została usunięta – jest w historii gita.
 - `apps-script/Code.gs` – skrypt Google do zapisu przypomnień (Robert wkleja go na script.google.com; sekret wpisuje tylko tam i w Vercelu, nie w repo).
 - `.env.example` – wszystkie zmienne z opisami (bez wartości).
 - `tests/*.test.ts` – `npm test` (node --experimental-strip-types), `npm run typecheck`.

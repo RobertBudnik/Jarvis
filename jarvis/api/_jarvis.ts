@@ -11,6 +11,10 @@ import { deleteMessages, getPinnedId, pinOnly, sendTelegram, sendVoice, type Inl
 import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
+import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../lib/google.js";
+import { addViaScript, deleteViaScript, scriptConfig } from "../lib/appscript.js";
+import { EXACT_MARK } from "../lib/calendar.js";
+import { checkWhen, detectIntent, intentPrompt, type Analysis } from "../lib/assistant.js";
 
 export const geminiModel = () => env("GEMINI_MODEL", "gemini-3.8-flash");
 /** Model do rozmowy (może być szybszy/lżejszy niż do researchu); domyślnie ten sam co GEMINI_MODEL. */
@@ -91,4 +95,82 @@ export async function cleanupBefore(beforeId: number) {
     done++;
   }
   return { before: beforeId, depth, kept: pinned, batches: `${done}/${batches.length}`, modes: [...new Set(modes)] };
+}
+
+// ---------- przypomnienia w kalendarzu (Telegram i aplikacja) ----------
+
+/** Zapis do kalendarza: Apps Script (prostsza konfiguracja) albo konto serwisowe Google Cloud. */
+export function calendarBackend() {
+  const script = scriptConfig(process.env);
+  if (script) return { kind: "script" as const, script };
+  const saRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON, calendarId = process.env.GOOGLE_CALENDAR_ID;
+  if (saRaw && calendarId) return { kind: "sa" as const, sa: parseServiceAccount(saRaw), calendarId };
+  return null;
+}
+
+export const NOT_CONFIGURED = "⚠️ Zapis do kalendarza nie jest skonfigurowany (APPS_SCRIPT_URL + APPS_SCRIPT_SECRET – instrukcja w README).";
+
+export type SaveResult =
+  | { ok: true; id: string; duplicate: boolean; at: Date; soon: boolean; dateLabel: string; undo: string }
+  | { ok: false; reason: string };
+
+/** Zapisuje „⏰ treść” o danej porze. `key` = unikalny numer (update_id z Telegrama albo znacznik czasu z aplikacji). */
+export async function saveReminder(o: { key: number; date: string; time: string; text: string; now?: Date }): Promise<SaveResult> {
+  const at = warsawToUtc(o.date, o.time);
+  const when = checkWhen(at, o.now ?? new Date());
+  if (!when.ok) return { ok: false, reason: `⚠️ ${when.reason}` };
+  const cal = calendarBackend();
+  if (!cal) return { ok: false, reason: NOT_CONFIGURED };
+  const id = eventIdFor(o.key), title = `${EXACT_MARK} ${o.text}`;
+  const saved = cal.kind === "script"
+    ? { id, ...(await addViaScript(cal.script, { id, title, start: at })) }
+    : await insertEvent({ sa: cal.sa, calendarId: cal.calendarId, id, title, date: o.date, time: o.time });
+  return { ok: true, id: saved.id, duplicate: saved.duplicate, at, soon: when.soon, dateLabel: polishDateLabel(at), undo: `${saved.id}:${Math.round(at.getTime() / 1000)}` };
+}
+
+/** Usuwa przypomnienie dodane przez Jarvisa (przycisk „Cofnij”). */
+export async function undoReminder(o: { id: string; start: Date | null }): Promise<void> {
+  const cal = calendarBackend();
+  if (!cal) throw new Error("brak konfiguracji kalendarza");
+  if (cal.kind === "script") {
+    if (!o.start) throw new Error("brak godziny wydarzenia – usuń je ręcznie w kalendarzu");
+    await deleteViaScript(cal.script, { id: o.id, start: o.start });
+  } else {
+    await deleteEvent({ sa: cal.sa, calendarId: cal.calendarId, id: o.id });
+  }
+}
+
+// ---------- analiza wiadomości (Telegram i aplikacja) ----------
+
+/**
+ * Tekst albo nagranie → intencja. Niepełna odpowiedź → druga, dokładniejsza analiza TEJ SAMEJ
+ * wiadomości (z „myśleniem”), zamiast prosić Roberta o powtórzenie. Czasy kroków trafiają do `tm`.
+ */
+export async function analyzeMessage(o: {
+  text: string | null; audio?: { base64: string; mime: string }; context: string | null; now: Date; tm: Record<string, string | number>;
+}): Promise<Analysis> {
+  const tz = { timeZone: "Europe/Warsaw" } as const;
+  const nowLabel = new Intl.DateTimeFormat("pl-PL", { ...tz, hour: "2-digit", minute: "2-digit" }).format(o.now);
+  const weekday = new Intl.DateTimeFormat("pl-PL", { ...tz, weekday: "long" }).format(o.now);
+  const today = new Intl.DateTimeFormat("en-CA", { ...tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(o.now);
+  const promptFor = (hint?: string) => intentPrompt({ nowLabel, today, weekday, context: o.context, text: o.text, hint });
+  let t = Date.now();
+  try {
+    let analysis = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt: promptFor(), audio: o.audio });
+    o.tm.gemini = Date.now() - t;
+    if (analysis.incomplete) {
+      o.tm.retry = analysis.incomplete;
+      t = Date.now();
+      const second = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt: promptFor(analysis.incomplete), audio: o.audio, thinking: true })
+        .catch((e) => { console.error(e); return null; });
+      o.tm.gemini2 = Date.now() - t;
+      if (second && (!second.incomplete || !analysis.heard)) analysis = { ...second, heard: second.heard || analysis.heard };
+    }
+    o.tm.intent = analysis.intent.intent;
+    return analysis;
+  } catch (e) {
+    if (o.tm.gemini === undefined) o.tm.gemini = Date.now() - t;
+    o.tm.intent = "error";
+    throw e;
+  }
 }

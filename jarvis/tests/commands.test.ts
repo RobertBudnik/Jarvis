@@ -54,7 +54,7 @@ test("menu komend: nazwy zgodne z wymogami Telegrama, wysyłka setMyCommands", a
   try {
     await setMyCommands({ token: "T", commands: MENU_COMMANDS });
     assert.equal(sent.method, "setMyCommands");
-    assert.deepEqual(sent.body.commands.map((c: any) => c.command), ["plan", "jutro", "brief", "research", "help"]);
+    assert.deepEqual(sent.body.commands.map((c: any) => c.command), ["plan", "jutro", "brief", "research", "app", "help"]);
   } finally {
     globalThis.fetch = orig;
   }
