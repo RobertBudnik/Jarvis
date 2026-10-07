@@ -1,4 +1,8 @@
-"""Jarvis dzwoni – program na Macu Roberta (etap A: Jarvis mówi przypomnienie i się rozłącza).
+"""Jarvis dzwoni – program na Macu Roberta.
+
+Etap A: Jarvis mówi przypomnienie (nagranie) i się rozłącza.
+Etap B (LIVE_CALLS=1): po odebraniu rozmowa na żywo z Gemini Live – Jarvis mówi przypomnienie i słucha
+(„przesuń o 10 minut”, „co mam potem?”); błąd Live → nagranie jak w etapie A.
 
 Loguje się na osobne konto Telegram („Jarvis”) i:
   • co 2 min wysyła botowi "ping" (Vercel wie, że Mac działa – inaczej przypomnienie idzie głosówką),
@@ -19,13 +23,19 @@ import tempfile
 import time
 from pathlib import Path
 
+import aiohttp
+
 from pyrogram import Client, filters, idle
 from pyrogram.types import Message
 from pytgcalls import PyTgCalls
 from pytgcalls import filters as call_filters
 from pytgcalls.exceptions import CallBusy, CallDeclined, TimedOutAnswer
-from pytgcalls.types import CallConfig, ChatUpdate, MediaStream, StreamEnded
+from pytgcalls.types import (CallConfig, ChatUpdate, Device, Direction, ExternalMedia, MediaStream, RecordStream,
+                             StreamEnded, StreamFrames)
+from pytgcalls.types.raw import AudioParameters
 
+from audio import CALL_RATE
+from live_call import LiveCall, LiveUnavailable
 from protocol import CallCommand, parse_call, report, speech_text
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +45,7 @@ PING_SECONDS = 120        # puls; Vercel uznaje Maca za działającego przez 3 m
 RING_SECONDS = 45         # jak długo dzwoni jedna próba
 RETRY_DELAY_SECONDS = 120 # przerwa przed drugą próbą
 LEAD_SILENCE_MS = 1500    # cisza na początku – żeby pierwsze słowa nie uciekły przy odbieraniu
+LIVE_AUDIO = AudioParameters(bitrate=CALL_RATE, channels=1)  # surowe ramki rozmowy: 48 kHz mono
 
 
 def load_env(path: Path) -> None:
@@ -80,17 +91,29 @@ class Caller:
         self.app = Client("jarvis", api_id=int(need("API_ID")), api_hash=need("API_HASH"), workdir=str(HERE))
         self.calls = PyTgCalls(self.app)
         self.lock = asyncio.Lock()  # jedno połączenie naraz
-        self.finished: asyncio.Event | None = None
+        self.finished = asyncio.Event()  # nagranie się skończyło
+        self.hung_up = asyncio.Event()   # Robert się rozłączył
+        self.live: LiveCall | None = None
+        # Etap B: rozmowa na żywo – tylko gdy wszystko ustawione (inaczej zachowanie z etapu A).
+        self.jarvis_url = os.environ.get("JARVIS_URL", "").strip()
+        self.caller_secret = os.environ.get("CALLER_SECRET", "").strip()
+        self.live_enabled = os.environ.get("LIVE_CALLS") == "1" and bool(self.jarvis_url and self.caller_secret)
 
         @self.calls.on_update(call_filters.stream_end())
         async def _ended(_, update: StreamEnded) -> None:
-            if update.chat_id == self.robert and self.finished:
+            if update.chat_id == self.robert:
                 self.finished.set()
 
         @self.calls.on_update(call_filters.chat_update(ChatUpdate.Status.LEFT_CALL))
         async def _hung_up(_, update: ChatUpdate) -> None:
-            if update.chat_id == self.robert and self.finished:
-                self.finished.set()  # Robert rozłączył się w trakcie – też „odebrane”
+            if update.chat_id == self.robert:
+                self.hung_up.set()  # rozłączył się w trakcie – połączenie i tak było odebrane
+                self.finished.set()
+
+        @self.calls.on_update(call_filters.stream_frame(Direction.INCOMING, Device.MICROPHONE))
+        async def _heard(_, update: StreamFrames) -> None:
+            if self.live and update.chat_id == self.robert and update.frames:
+                self.live.feed(update.frames[0].frame)  # rozmowa 1:1 – jeden nadawca
 
         @self.app.on_message(filters.chat(self.bot) & filters.incoming)
         async def _command(_, message: Message) -> None:
@@ -132,39 +155,67 @@ class Caller:
                 source = say_to_file(speech_text(cmd.text), tmpdir / "say.aiff")
             audio = prepare_audio(source, tmpdir / "call.wav")
             for attempt in (1, 2):
-                if await self.ring_and_play(audio):
-                    return "ok", f"próba {attempt}"
+                outcome = await self.ring_and_play(audio, cmd)
+                if outcome:
+                    return "ok", f"próba {attempt}, {outcome}"
                 if attempt == 1:
                     await asyncio.sleep(RETRY_DELAY_SECONDS)
             return "noanswer", "2 próby"
 
-    async def ring_and_play(self, audio: Path) -> bool:
-        """Dzwoni; po odebraniu odtwarza nagranie i się rozłącza. False = nie odebrał / odrzucił / zajęty."""
-        self.finished = asyncio.Event()
+    async def ring_and_play(self, audio: Path, cmd: CallCommand) -> str | None:
+        """Dzwoni; po odebraniu rozmowa (etap B) albo nagranie, potem rozłącza. None = nie odebrał / odrzucił / zajęty."""
+        self.finished.clear()
+        self.hung_up.clear()
+        stream = (MediaStream(ExternalMedia.AUDIO, LIVE_AUDIO) if self.live_enabled
+                  else MediaStream(str(audio), video_flags=MediaStream.Flags.IGNORE))
         try:
-            await self.calls.play(
-                self.robert,
-                MediaStream(str(audio), video_flags=MediaStream.Flags.IGNORE),
-                config=CallConfig(timeout=RING_SECONDS),
-            )
+            await self.calls.play(self.robert, stream, config=CallConfig(timeout=RING_SECONDS))
         except (TimedOutAnswer, CallDeclined, CallBusy) as e:
             log.info("nie odebrał: %s", type(e).__name__)
-            return False
+            return None
+        try:
+            outcome = await self.converse(audio, cmd) if self.live_enabled else await self.play_recording()
+        finally:
+            await asyncio.sleep(0.5)
+            try:
+                await self.calls.leave_call(self.robert)
+            except Exception:
+                pass  # Robert mógł się już rozłączyć
+        return outcome
+
+    async def play_recording(self) -> str:
         try:
             await asyncio.wait_for(self.finished.wait(), timeout=300)
         except asyncio.TimeoutError:
             log.warning("nagranie nie skończyło się w 5 min – rozłączam")
-        await asyncio.sleep(0.5)
+        return "nagranie"
+
+    async def converse(self, audio: Path, cmd: CallCommand) -> str:
+        """Etap B: most połączenie ↔ Gemini Live. Gdy Live nie ruszy – nagranie przypomnienia jak w etapie A."""
+        async def send_frame(pcm48: bytes) -> None:
+            await self.calls.send_frame(self.robert, Device.MICROPHONE, pcm48)
+
         try:
-            await self.calls.leave_call(self.robert)
-        except Exception:
-            pass  # Robert mógł się już rozłączyć
-        return True
+            await self.calls.record(self.robert, RecordStream(True, LIVE_AUDIO))
+            self.live = LiveCall(jarvis_url=self.jarvis_url, secret=self.caller_secret, reminder=cmd.text,
+                                 send_frame=send_frame, hung_up=self.hung_up)
+            async with aiohttp.ClientSession() as http:
+                return f"rozmowa ({await self.live.run(http)})"
+        except LiveUnavailable as e:
+            log.warning("rozmowa na żywo niedostępna (%s) – gram nagranie", e)
+            if self.hung_up.is_set():
+                return "rozłączył się"
+            self.finished.clear()
+            await self.calls.play(self.robert, MediaStream(str(audio), video_flags=MediaStream.Flags.IGNORE))
+            return f"{await self.play_recording()} (Live: {str(e)[:80]})"
+        finally:
+            self.live = None
 
     async def run(self) -> None:
         await self.calls.start()  # uruchamia też klienta Telegram (pierwszy raz: numer + kod SMS)
         me = await self.app.get_me()
         print(f"✅ Zalogowano jako {me.first_name} – CALLER_CHAT_ID dla Vercela: {me.id}")
+        print("🗣 Rozmowa na żywo (etap B): " + ("włączona" if self.live_enabled else "wyłączona – LIVE_CALLS=1, JARVIS_URL i CALLER_SECRET w .env"))
         await self.app.send_message(self.bot, "/start")  # bot może pisać tylko do kogoś, kto go uruchomił
         asyncio.create_task(self.ping_loop())
         await idle()

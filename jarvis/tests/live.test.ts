@@ -46,3 +46,17 @@ test("token rozmowy: jednorazowy, klucz w nagłówku, czytelny błąd", async ()
     await assert.rejects(createLiveToken("KEY"), /HTTP 403 Live not available/);
   } finally { globalThis.fetch = orig; }
 });
+
+test("tryb połączenia (Jarvis dzwoni, etap B): prompt z przypomnieniem i narzędzie end_call tylko w telefonie", async () => {
+  const { END_CALL_TOOL } = await import("../lib/live.ts");
+  const base = { userName: "Robercie", nowLabel: "10:00", weekday: "środa", today: "2026-10-07", city: "Poznań" };
+  const app = liveSystemPrompt(base);
+  assert.doesNotMatch(app, /połączenie telefoniczne|end_call\b.*żegna/);
+  const phone = liveSystemPrompt({ ...base, call: "⏰ Przypomnienie (za 15 min, o 10:15)\nKolokwium z sieci" });
+  assert.match(phone, /połączenie telefoniczne/);
+  assert.match(phone, /Kolokwium z sieci/);
+  assert.match(phone, /end_call/);
+  const names = (s: ReturnType<typeof liveSetup>) => s.setup.tools[0].functionDeclarations.map((t: { name: string }) => t.name);
+  assert.ok(!names(liveSetup({ model: "m", voice: "Kore", system: app })).includes("end_call"));
+  assert.deepEqual(names(liveSetup({ model: "m", voice: "Kore", system: phone, phone: true })), [...LIVE_TOOLS.map((t) => t.name), END_CALL_TOOL.name]);
+});

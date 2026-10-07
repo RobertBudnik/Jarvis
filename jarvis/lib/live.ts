@@ -70,18 +70,35 @@ export const LIVE_TOOLS = [
   { name: "research", description: "Tematy tygodnia z AI i cyberbezpieczeństwa (przypięty research).", parameters: { type: "OBJECT", properties: {} } },
 ];
 
-export function liveSystemPrompt(o: { userName: string; nowLabel: string; weekday: string; today: string; city: string }): string {
+/** Tylko w połączeniu telefonicznym („Jarvis dzwoni”, etap B) – wykonuje je program na Macu, nie Vercel. */
+export const END_CALL_TOOL = {
+  name: "end_call",
+  description: "Kończy połączenie telefoniczne. Użyj, gdy Robert się żegna, dziękuje na koniec albo mówi, że to wszystko.",
+  parameters: { type: "OBJECT", properties: {} },
+};
+
+export function liveSystemPrompt(o: { userName: string; nowLabel: string; weekday: string; today: string; city: string; call?: string | null }): string {
   return `Jesteś Jarvis – osobisty asystent głosowy Roberta (student informatyki). Rozmawiacie na żywo, głosem.
 Mów po polsku, krótko i naturalnie, z lekką kamerdynerską ironią; bez list i markdownu. Zwracaj się: ${o.userName}.
 Teraz jest ${o.nowLabel}, ${o.weekday} ${o.today} (strefa Europe/Warsaw). Miasto pogody: ${o.city}.
 Masz narzędzia: save_reminder, undo_reminder, day_plan, weather, research. Gdy Robert pyta o kalendarz, pogodę albo tematy,
 użyj narzędzia – nie zgaduj. Przypomnienie zapisuj dopiero, gdy znasz dzień i konkretną godzinę; jeśli brakuje godziny, dopytaj.
 Daty względne licz od dziś („jutro”, „w piątek” = najbliższy piątek). Godziny potocznie: „o dziesiątej” = 10:00, „wpół do ósmej” = 7:30.
-Po zapisaniu przypomnienia powiedz krótko, co zapisałeś. Jeśli nie wiesz – powiedz to wprost.`;
+Po zapisaniu przypomnienia powiedz krótko, co zapisałeś. Jeśli nie wiesz – powiedz to wprost.${o.call ? phoneCallPrompt(o.call) : ""}`;
+}
+
+/** Tryb połączenia: Jarvis sam zadzwonił z przypomnieniem – zaczyna od niego, potem słucha. */
+function phoneCallPrompt(reminder: string): string {
+  return `
+
+To jest połączenie telefoniczne: zadzwoniłeś do Roberta z przypomnieniem. Treść przypomnienia: „${reminder.replace(/\s+/g, " ").slice(0, 500)}”.
+Gdy dostaniesz sygnał startu, przywitaj się jednym słowem i powiedz przypomnienie (bez emotek, godziny mów słownie), potem zapytaj krótko, czy coś jeszcze.
+Robert może poprosić o przesunięcie („przypomnij za 10 minut”) – zapisz wtedy nowe przypomnienie przez save_reminder, licząc od teraz.
+Gdy Robert się żegna albo mówi, że to wszystko – pożegnaj się krótko i użyj end_call.`;
 }
 
 /** Wiadomość „setup” otwierająca sesję Live. */
-export function liveSetup(o: { model: string; voice: string; system: string }) {
+export function liveSetup(o: { model: string; voice: string; system: string; phone?: boolean }) {
   return {
     setup: {
       model: `models/${o.model}`,
@@ -90,7 +107,7 @@ export function liveSetup(o: { model: string; voice: string; system: string }) {
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice } } },
       },
       systemInstruction: { parts: [{ text: o.system }] },
-      tools: [{ functionDeclarations: LIVE_TOOLS }],
+      tools: [{ functionDeclarations: o.phone ? [...LIVE_TOOLS, END_CALL_TOOL] : LIVE_TOOLS }],
       inputAudioTranscription: {},
       outputAudioTranscription: {},
     },

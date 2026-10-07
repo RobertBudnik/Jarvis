@@ -93,3 +93,17 @@ test("copyMessage: kopia głosówki na czat Roberta z nowym podpisem HTML", asyn
     assert.deepEqual(calls[0].body, { chat_id: "42", from_chat_id: "777", message_id: 3, caption: "📵 <i>x</i>", parse_mode: "HTML" });
   } finally { globalThis.fetch = orig; }
 });
+
+test("etap B: dostęp Maca nagłówkiem tylko do live i tool, z długim sekretem", async () => {
+  const { callerAccess } = await import("../lib/caller.ts");
+  const S = "s3cret-0123456789abcdef";
+  assert.equal(callerAccess("live", S, S), true);
+  assert.equal(callerAccess("tool", S, S), true);
+  assert.equal(callerAccess("talk", S, S), false);        // reszta aplikacji – tylko z sesją
+  assert.equal(callerAccess("settings", S, S), false);
+  assert.equal(callerAccess("live", S + "x", S), false);
+  assert.equal(callerAccess("live", null, S), false);
+  assert.equal(callerAccess("live", "", ""), false);
+  assert.equal(callerAccess("live", "krotki", "krotki"), false); // za krótki sekret = wyłączone
+  assert.equal(callerAccess("live", S, undefined), false);
+});

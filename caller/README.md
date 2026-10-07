@@ -39,6 +39,22 @@ cron → /api/tick → przypomnienie, Mac online?
 5. **Vercel** → Settings → Environment Variables: dodaj `CALLER_CHAT_ID` = ta liczba → Redeploy.
 6. **Test:** otwórz `/api/tick?key=KEY&send=call`. Telefon powinien zadzwonić z konta Jarvisa. W odpowiedzi `online: true` oznacza, że puls działa. W bocie `/help` pokazuje „✅ Dzwonienie (Mac online…)”.
 
+## Etap B: rozmowa na żywo (opcjonalnie)
+
+Po odebraniu Jarvis nie puszcza nagrania, tylko rozmawia (Gemini Live, jak kula w aplikacji). Mówi przypomnienie i słucha. Możesz powiedzieć:
+- „przypomnij mi za 10 minut” → nowe przypomnienie w kalendarzu;
+- „co mam potem?”, „jaka pogoda?”, „jakie tematy w tym tygodniu?”;
+- „dzięki, to wszystko” → Jarvis się żegna i rozłącza.
+
+Jak włączyć:
+1. Wymyśl losowy ciąg (min. 16 znaków, np. z `openssl rand -hex 24`). Wpisz go jako `CALLER_SECRET` w Vercelu (Settings → Environment Variables), potem Redeploy.
+2. W `caller/.env` ustaw `LIVE_CALLS=1`, `JARVIS_URL=https://jarvis-yr5y.vercel.app` i ten sam `CALLER_SECRET`.
+3. `.venv/bin/pip install -r requirements.txt` (dochodzi `numpy`), potem uruchom program ponownie. Przy starcie wypisze „🗣 Rozmowa na żywo: włączona”.
+
+Klucz Gemini zostaje w Vercelu: Mac dostaje tylko jednorazowy token na jedną rozmowę. Z `CALLER_SECRET` Mac ma dostęp wyłącznie do konfiguracji rozmowy i narzędzi (`/api/app` `a=live` i `a=tool`). Do reszty aplikacji nie wejdzie. Dźwięk rozmowy trafia do Google (Gemini Live), tak jak w aplikacji.
+
+Rozmowa kończy się, gdy się pożegnasz, rozłączysz, po 45 s ciszy albo po 10 min. Jeśli Live nie ruszy (model, token, sieć), Jarvis puszcza nagranie jak w etapie A. W logu widać wtedy `rozmowa na żywo niedostępna (…)`, a w raporcie do bota `ok … nagranie (Live: …)`.
+
 ## Na co dzień
 
 - Program musi działać: okno Terminala z `caller.py` otwarte, a Mac nieuśpiony. Uśpienie można wyłączyć w Ustawieniach → Ekran blokady / Energia albo uruchamiać program przez `caffeinate -i .venv/bin/python caller.py`.
@@ -71,10 +87,12 @@ Włączenie: `launchctl load ~/Library/LaunchAgents/pl.jarvis.caller.plist`. Log
 ## Testy
 
 ```bash
-python3 -m unittest discover -s tests   # format poleceń i raportów, bez Telegrama
+.venv/bin/python -m unittest discover -s tests   # formaty, dźwięk i rozmowa na udawanym serwerze – bez Telegrama i Google
 ```
 
 ## Niezweryfikowane
+
+- Etap B: most dźwięku jest zrobiony według oficjalnych przykładów `py-tgcalls` (`frame_sending`, `bridged_calls`: ramki 10 ms, 48 kHz). Rozmowa jest przetestowana tylko na udawanym serwerze. Format Gemini Live jest ten sam co w aplikacji (dokumentacja z 2025). Echo, opóźnienie i działanie przerywania sprawdzisz dopiero na żywo. Jeśli Jarvis „słyszy sam siebie”, napisz – dodamy wyciszanie mikrofonu, gdy Jarvis mówi.
 
 - Prawdziwego połączenia nie dało się sprawdzić bez konta Jarvisa. Kod opiera się na źródłach `py-tgcalls` 3.0.0 (`play()` z `CallConfig` dla prywatnych połączeń, wyjątki `TimedOutAnswer`/`CallDeclined`/`CallBusy`). Importy i rejestracja handlerów działają, ale samo dzwonienie testujesz Ty.
 - Nie wiem, czy Telegram ogranicza połączenia z bardzo nowych kont. Jeśli pierwsze testy nie dzwonią, warto dać kontu kilka dni „normalnego życia”.
