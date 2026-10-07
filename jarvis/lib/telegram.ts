@@ -33,6 +33,17 @@ export async function sendTelegram(opts: { token: string; chatId: string; html: 
   return result?.message_id;
 }
 
+/** Kopia wiadomości (np. głosówki) do innego czatu, z nowym podpisem – bez ponownego TTS. */
+export async function copyMessage(opts: { token: string; fromChatId: string; messageId: number; chatId: string; captionHtml?: string }): Promise<number> {
+  const result = await api(opts.token, "copyMessage", {
+    chat_id: opts.chatId,
+    from_chat_id: opts.fromChatId,
+    message_id: opts.messageId,
+    ...(opts.captionHtml !== undefined ? { caption: opts.captionHtml.slice(0, 1024), parse_mode: "HTML" } : {}),
+  });
+  return result?.message_id;
+}
+
 /** Usuwa przyciski spod wiadomości (działa też dla głosówek z podpisem). */
 export async function removeKeyboard(opts: { token: string; chatId: string; messageId: number }): Promise<void> {
   await api(opts.token, "editMessageReplyMarkup", { chat_id: opts.chatId, message_id: opts.messageId, reply_markup: { inline_keyboard: [] } });

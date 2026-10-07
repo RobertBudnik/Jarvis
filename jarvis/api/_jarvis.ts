@@ -6,8 +6,8 @@ import { fetchEvents } from "../lib/calendar.js";
 import { polishDateLabel, warsawToUtc } from "../lib/time.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { pickTopics } from "../lib/gemini.js";
-import { briefMessage, planMessage, researchMessage } from "../lib/messages.js";
-import { deleteMessages, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
+import { briefMessage, missedCallMessage, planMessage, researchMessage } from "../lib/messages.js";
+import { copyMessage, deleteMessages, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
 import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
@@ -16,6 +16,7 @@ import { addViaScript, deleteViaScript, readStore, saveToStore, scriptConfig } f
 import { applySettings, envDefaults } from "../lib/settings.js";
 import { EXACT_MARK } from "../lib/calendar.js";
 import { checkWhen, detectIntent, intentPrompt, type Analysis } from "../lib/assistant.js";
+import { callCaption, callerOnline, callId, callsEnabled, CALL_VALID_MS } from "../lib/caller.js";
 
 export const geminiModel = () => env("GEMINI_MODEL", "gemini-3.8-flash");
 /** Model do rozmowy (może być szybszy/lżejszy niż do researchu); domyślnie ten sam co GEMINI_MODEL. */
@@ -48,6 +49,54 @@ export async function voiceOrText(html: string, spoken: string, dry: boolean, vo
     console.error(e);
     return { mode: "text", ttsError: String(e instanceof Error ? e.message : e), ...(await telegram(html, dry, extra)) };
   }
+}
+
+// ---------- „Jarvis dzwoni” (program na Macu, folder caller/) ----------
+
+const CAPTION_MAX = 1024;
+
+/** Czy dzwonić zamiast wysyłać głosówkę: włączone (CALLER_CHAT_ID) i Mac wysłał ping w ciągu 3 min. */
+export async function callerReady(now: Date): Promise<boolean> {
+  if (!callsEnabled(process.env)) return false;
+  const { state } = await loadSettings(true); // świeży puls, nie z 60-sekundowego cache
+  return callerOnline(state.callerSeen, now);
+}
+
+/**
+ * Polecenie „zadzwoń” na czat z kontem Jarvisa: głosówka (Gemini TTS) z podpisem „📞 CALL …”.
+ * Błąd TTS → samo polecenie tekstem (Mac przeczyta je głosem systemowym).
+ * Błąd wysyłki → zwykłe przypomnienie do Roberta (głosówka/tekst), jak bez dzwonienia.
+ */
+export async function callOrVoice(html: string, spoken: string, now: Date, index: number, dry: boolean) {
+  const id = callId(now, index);
+  const caption = callCaption({ id, until: new Date(now.getTime() + CALL_VALID_MS), html });
+  if (dry) return { mode: "call", dry: true, id, caption, spoken };
+  const token = env("TELEGRAM_BOT_TOKEN"), callerChat = env("CALLER_CHAT_ID");
+  try {
+    if (voiceEnabled() && caption.length <= CAPTION_MAX) {
+      try {
+        const tts = await synthesize({ apiKey: env("GEMINI_API_KEY"), text: spoken, voice: process.env.TTS_VOICE, style: process.env.TTS_STYLE, model: process.env.TTS_MODEL });
+        const sent = await sendVoice({ token, chatId: callerChat, mp3: tts.mp3, html: caption, seconds: tts.seconds });
+        return { mode: "call", id, via: tts.via, sent };
+      } catch (e) { console.error("dzwonienie: TTS/sendVoice nieudane – polecenie tekstem", e); }
+    }
+    const sent = await sendTelegram({ token, chatId: callerChat, html: caption });
+    return { mode: "call", id, via: "text", sent };
+  } catch (e) {
+    console.error(e);
+    return { call: "failed", callError: String(e instanceof Error ? e.message : e), ...(await voiceOrText(html, spoken, false)) };
+  }
+}
+
+/** Raport „nie odebrał / błąd” z Maca → przypomnienie na czacie Roberta (kopia głosówki albo tekst). */
+export async function missedCall(result: "noanswer" | "error", command: { messageId: number; voice: boolean; text: string } | null) {
+  const token = env("TELEGRAM_BOT_TOKEN"), chatId = env("TELEGRAM_CHAT_ID");
+  const html = missedCallMessage(result, command?.text ?? "");
+  if (command?.voice) {
+    try { return { copied: await copyMessage({ token, fromChatId: env("CALLER_CHAT_ID"), messageId: command.messageId, chatId, captionHtml: html }) }; }
+    catch (e) { console.error("dzwonienie: kopia głosówki nieudana – tekst", e); }
+  }
+  return telegram(html, false);
 }
 
 export async function briefParts(now: Date): Promise<{ html: string; spoken: string }> {

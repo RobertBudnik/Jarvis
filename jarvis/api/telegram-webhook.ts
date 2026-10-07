@@ -5,6 +5,8 @@
 //     nieznana komenda → krótka lista dostępnych.
 //   • research (komenda albo prośba) jest przypinany – poranne czyszczenie czatu go omija.
 // Głosem odpowiadamy tylko na głos. Odpowiadamy wyłącznie na czat TELEGRAM_CHAT_ID.
+// Wyjątek: czat z kontem Jarvisa (CALLER_CHAT_ID, „Jarvis dzwoni”) – stamtąd przyjmujemy tylko „ping”
+// (puls Maca → schowek Apps Script) i raporty połączeń („nie odebrał” → przypomnienie na czacie Roberta).
 // Zawsze zwracamy 200 (poza złym sekretem), żeby Telegram nie ponawiał w kółko tej samej wiadomości.
 import { env, json } from "../lib/env.js";
 import { safeEqual } from "../lib/auth.js";
@@ -14,7 +16,8 @@ import { readUpdate, replyMode, type Analysis, type Incoming, type Intent } from
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
 import { appLoginMessage, geminiErrorMessage, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
-import { analyzeMessage, briefParts, calendarBackend, clearChat, loadSettings, NOT_CONFIGURED, planFor, saveReminder, sendResearch, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
+import { analyzeMessage, briefParts, calendarBackend, clearChat, loadSettings, missedCall, NOT_CONFIGURED, planFor, saveReminder, sendResearch, storeState, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
+import { callerStatus, readCallerUpdate } from "../lib/caller.js";
 
 const token = () => env("TELEGRAM_BOT_TOKEN");
 const chatId = () => env("TELEGRAM_CHAT_ID");
@@ -57,7 +60,11 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
         await sendTyping({ token: token(), chatId: chatId() });
         return sendResearch(now, today, false, inc.messageId);
       }
-      case "help": return telegram(helpMessage(helpConfigFromEnv(process.env)), false, { replyTo: inc.messageId });
+      case "help": {
+        const { state } = await loadSettings();
+        const calls = callerStatus(process.env, state.callerSeen, now);
+        return telegram(helpMessage({ ...helpConfigFromEnv(process.env), calls }), false, { replyTo: inc.messageId });
+      }
       case "clear": return clearChat(inc.messageId); // bez odpowiedzi – czat ma zostać czysty
       case "app": {
         const secret = env("CRON_SECRET");
@@ -123,6 +130,8 @@ export async function POST(request: Request): Promise<Response> {
     return json(401, { error: "unauthorized" });
   }
   const update = await request.json().catch(() => null);
+  const callerChat = process.env.CALLER_CHAT_ID?.trim();
+  if (callerChat && String(update?.message?.chat?.id) === callerChat) return handleCaller(update, callerChat);
   const inc = readUpdate(update, env("TELEGRAM_CHAT_ID"));
   if (inc.kind === "ignore") return json(200, { ignored: inc.reason });
   await loadSettings();
@@ -143,5 +152,22 @@ export async function POST(request: Request): Promise<Response> {
   } finally {
     tm.total = Date.now() - started;
     console.log(JSON.stringify(tm));
+  }
+}
+
+/** Wiadomości od konta Jarvisa (program na Macu): puls i raporty połączeń. Nigdy nie odpowiadamy na tym czacie. */
+async function handleCaller(update: unknown, callerChat: string): Promise<Response> {
+  const u = readCallerUpdate(update, callerChat);
+  try {
+    if (u.kind === "ping") { await storeState({ callerSeen: Date.now() }); return json(200, { ok: true, kind: "ping" }); }
+    if (u.kind === "report") {
+      console.log(JSON.stringify({ jarvis: "call", id: u.id, result: u.result, detail: u.detail }));
+      if (u.result === "ok") return json(200, { ok: true, kind: "report", result: u.result });
+      return json(200, { ok: true, kind: "report", result: u.result, detail: await missedCall(u.result, u.command) });
+    }
+    return json(200, { ignored: u.reason });
+  } catch (e) {
+    console.error(e);
+    return json(200, { ok: false, kind: u.kind, error: e instanceof Error ? e.message : String(e) });
   }
 }
