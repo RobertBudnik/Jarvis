@@ -4,6 +4,7 @@
 //   • konto Jarvisa → bot: „ping” co 2 min (puls – czy Mac działa) i raport „call <id> ok|noanswer|error”
 //     wysłany jako odpowiedź na polecenie (z niego webhook odtwarza przypomnienie przy fallbacku).
 // Bez importów z innych plików lib/ (testy działają na --experimental-strip-types).
+import { timingSafeEqual } from "node:crypto";
 
 /** Mac uznajemy za działający, gdy ostatni ping był najwyżej 3 min temu (ping co 2 min). */
 export const CALLER_ONLINE_MS = 3 * 60_000;
@@ -66,4 +67,16 @@ export function readCallerUpdate(u: any, callerChatId: string): CallerUpdate {
     ? { messageId: Number(reply.message_id), voice: !!reply.voice, text: parsed.text }
     : null;
   return { kind: "report", id: m[1].toLowerCase(), result: m[2].toLowerCase() as CallResult, detail: m[3].trim().slice(0, 200), command };
+}
+
+/**
+ * Etap B (rozmowa w połączeniu): Mac pobiera konfigurację Gemini Live i wykonuje narzędzia przez /api/app,
+ * uwierzytelniony nagłówkiem X-Jarvis-Caller = CALLER_SECRET. Tylko te dwie akcje – reszta aplikacji wymaga sesji.
+ */
+export function callerAccess(action: unknown, header: string | null | undefined, secret: string | undefined): boolean {
+  if (action !== "live" && action !== "tool") return false;
+  const s = secret?.trim();
+  if (!s || s.length < 16 || !header) return false;
+  const a = Buffer.from(header), b = Buffer.from(s);
+  return a.length === b.length && timingSafeEqual(a, b);
 }

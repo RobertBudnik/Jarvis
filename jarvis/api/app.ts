@@ -10,6 +10,8 @@
 //   GET  ?a=live[&check=1] – rozmowa na żywo: model + jednorazowy token + konfiguracja · POST {a:"tool", name, args}
 //   GET  ?a=settings · POST {a:"saveSettings", changes:{…}} · POST {a:"voiceSample", voice} · POST {a:"clear"}
 // Dostęp tylko z ważną sesją (HMAC z CRON_SECRET) – aplikacja widzi kalendarz Roberta.
+// Wyjątek: program „Jarvis dzwoni” na Macu (etap B) – tylko live i tool, nagłówek X-Jarvis-Caller = CALLER_SECRET;
+// GET ?a=live&call=<treść przypomnienia> = tryb połączenia (Jarvis zaczyna od przypomnienia, ma narzędzie end_call).
 import { env } from "../lib/env.js";
 import { checkLoginCode, checkLoginToken, checkSession, LOGOUT_COOKIE, readCookie, sessionCookie, sessionToken } from "../lib/session.js";
 import { polishDateLabel, warsawDate } from "../lib/time.js";
@@ -22,6 +24,7 @@ import { analyzeMessage, briefParts, clearChat, loadSettings, planFor, researchP
 import { currentSettings, SETTINGS, validateSetting, VOICES } from "../lib/settings.js";
 import { fetchWeather, geocodeCity } from "../lib/weather.js";
 import { createLiveToken, listModels, liveSetup, liveSystemPrompt, LIVE_WS, pickLiveModel } from "../lib/live.js";
+import { callerAccess } from "../lib/caller.js";
 
 const MAX_AUDIO_BASE64 = 4_000_000; // ~3 MB nagrania (limit żądania Vercela to 4,5 MB)
 
@@ -100,7 +103,7 @@ async function liveModel(): Promise<string | null> {
 }
 
 /** Konfiguracja + jednorazowy token dla jednej rozmowy. `check` = tylko czy Live jest dostępne (bez tokenu). */
-async function live(check: boolean, now: Date) {
+async function live(check: boolean, now: Date, call: string | null = null) {
   let model: string | null;
   try { model = await liveModel(); }
   catch (e) { return reply(200, { available: false, reason: e instanceof Error ? e.message : String(e) }); }
@@ -116,11 +119,12 @@ async function live(check: boolean, now: Date) {
     nowLabel: new Intl.DateTimeFormat("pl-PL", { ...tz, hour: "2-digit", minute: "2-digit" }).format(now),
     weekday: new Intl.DateTimeFormat("pl-PL", { ...tz, weekday: "long" }).format(now),
     today: warsawDate(now),
+    call,
   });
   return reply(200, {
     available: true, model,
     wsUrl: `${LIVE_WS}?access_token=${encodeURIComponent(token)}`,
-    setup: liveSetup({ model, voice: s.voice, system }),
+    setup: liveSetup({ model, voice: s.voice, system, phone: !!call }),
     silenceMs: LIVE_SILENCE_MS,
   });
 }
@@ -203,8 +207,10 @@ export async function GET(request: Request): Promise<Response> {
     }
     return new Response(null, { status: 302, headers: { location: "/app/", "set-cookie": sessionCookie(sessionToken(secret)), "cache-control": "no-store" } });
   }
-  if (!checkSession(secret, readCookie(request.headers.get("cookie")))) return reply(401, { error: "unauthorized" });
+  const viaCaller = callerAccess(a, request.headers.get("x-jarvis-caller"), process.env.CALLER_SECRET);
+  if (!viaCaller && !checkSession(secret, readCookie(request.headers.get("cookie")))) return reply(401, { error: "unauthorized" });
   await loadSettings();
+  if (viaCaller) return await live(false, new Date(), url.searchParams.get("call")?.trim().slice(0, 500) || null);
   if (a === "session") return reply(200, { ok: true });
   if (a === "settings") {
     const { stored } = await loadSettings();
@@ -223,7 +229,8 @@ export async function POST(request: Request): Promise<Response> {
     return reply(200, { ok: true }, { "set-cookie": sessionCookie(sessionToken(secret)) });
   }
   if (body.a === "logout") return reply(200, { ok: true }, { "set-cookie": LOGOUT_COOKIE });
-  if (!checkSession(secret, readCookie(request.headers.get("cookie")))) return reply(401, { error: "unauthorized" });
+  const viaCaller = callerAccess(body.a, request.headers.get("x-jarvis-caller"), process.env.CALLER_SECRET);
+  if (!viaCaller && !checkSession(secret, readCookie(request.headers.get("cookie")))) return reply(401, { error: "unauthorized" });
 
   await loadSettings();
   const now = new Date();
