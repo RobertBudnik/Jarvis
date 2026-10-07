@@ -62,6 +62,8 @@ export interface HelpConfig {
   voice: boolean; voiceName: string;
   calendarRead: boolean; remindersRead: boolean; calendarWrite: boolean; gemini: boolean; cleanup: boolean;
   briefTime: string; researchDay: number; researchTime: string; leadMinutes: number;
+  /** „Jarvis dzwoni” (program na Macu): wyłączone / online / offline + ile minut temu był ping. */
+  calls?: { state: "off" | "online" | "offline"; minutesAgo: number | null };
 }
 
 const DAYS_ACC = ["", "poniedziałki", "wtorki", "środy", "czwartki", "piątki", "soboty", "niedziele"];
@@ -96,7 +98,21 @@ export function helpMessage(c: HelpConfig): string {
     `${ok(c.calendarWrite)} Zapis przypomnień do kalendarza`,
     `${ok(c.gemini)} Gemini (rozmowa, research, głos)`,
     `${ok(c.cleanup)} Poranne czyszczenie czatu`,
+    ...(c.calls && c.calls.state !== "off" ? [callsStatusLine(c.calls)] : []),
   ].join("\n");
+}
+
+function callsStatusLine(c: { state: "off" | "online" | "offline"; minutesAgo: number | null }): string {
+  const ago = c.minutesAgo === null ? "brak pingu" : `ping ${c.minutesAgo} min temu`;
+  return c.state === "online"
+    ? `✅ Dzwonienie (Mac online, ${ago})`
+    : `❌ Dzwonienie – Mac offline (${ago}), przypomnienia idą jako głosówki`;
+}
+
+/** Fallback „Jarvis dzwoni”: nie odebrałeś albo połączenie się nie udało → przypomnienie na czacie. */
+export function missedCallMessage(result: "noanswer" | "error", text: string): string {
+  const head = result === "noanswer" ? "📵 <i>Dzwoniłem 2 razy – nie odebrałeś.</i>" : "📵 <i>Nie udało mi się zadzwonić.</i>";
+  return text ? `${head}\n${esc(text)}` : head;
 }
 
 export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpConfig {

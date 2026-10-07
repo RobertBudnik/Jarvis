@@ -15,6 +15,10 @@
 //   /api/tick?key=...&send=voice&voice=Kore – próbka głosu (głos opcjonalny, domyślnie TTS_VOICE)
 //   /api/tick?key=...&send=cleanup       – wyczyść czat teraz (wysyła „🧹” i usuwa wszystko przed nim oprócz przypiętej)
 //   /api/tick?key=...&send=setwebhook    – jednorazowo: podłącz rozmowę z Jarvisem (Telegram → /api/telegram-webhook)
+//   /api/tick?key=...&send=call          – „Jarvis dzwoni”: testowe połączenie z Maca (&dry=1 = podgląd)
+//
+// „Jarvis dzwoni” (CALLER_CHAT_ID, program caller/ na Macu): gdy Mac wysłał ping w ciągu 3 min,
+// przypomnienia idą jako polecenie „zadzwoń” do konta Jarvisa; inaczej – głosówka jak zwykle.
 //
 // Brief i przypomnienia idą jako głosówka (Gemini TTS) z tekstem w podpisie.
 // Błąd TTS albo VOICE_MESSAGES=0 → zwykła wiadomość tekstowa.
@@ -26,7 +30,8 @@ import { reminderMessage } from "../lib/messages.js";
 import { setMyCommands, setWebhook } from "../lib/telegram.js";
 import { MENU_COMMANDS } from "../lib/assistant.js";
 import { spokenReminder } from "../lib/spoken.js";
-import { briefParts, cleanupBefore, loadSettings, sendResearch, storeState, telegram, voiceOrText } from "./_jarvis.js";
+import { briefParts, callerReady, callOrVoice, cleanupBefore, loadSettings, sendResearch, storeState, telegram, voiceOrText } from "./_jarvis.js";
+import { callsEnabled } from "../lib/caller.js";
 
 async function brief(now: Date, dry: boolean) {
   const b = await briefParts(now);
@@ -88,11 +93,22 @@ async function reminders(w: { start: Date; end: Date }, dry: boolean) {
     toUtc: warsawToUtc,
     dateOf: warsawDate,
   });
+  // Mac z programem „Jarvis dzwoni” działa → dzwonimy (on ponawia i w razie czego zgłasza „nie odebrał”).
+  const call = due.length > 0 && await callerReady(new Date()).catch((e) => { console.error(e); return false; });
   const results = [];
-  for (const r of due) {
-    results.push({ ...r, ...(await voiceOrText(reminderMessage(r.text, r.localTime, r.lead), spokenReminder(r.text, r.localTime, r.lead), dry)) });
+  for (const [i, r] of due.entries()) {
+    const html = reminderMessage(r.text, r.localTime, r.lead), spoken = spokenReminder(r.text, r.localTime, r.lead);
+    results.push({ ...r, ...(call ? await callOrVoice(html, spoken, new Date(), i, dry) : await voiceOrText(html, spoken, dry)) });
   }
   return results;
+}
+
+/** Testowe połączenie (send=call) – idzie do Maca nawet, gdy puls jest stary (wtedy w odpowiedzi online: false). */
+async function testCall(dry: boolean) {
+  if (!callsEnabled(process.env)) return { skipped: "dzwonienie wyłączone – ustaw CALLER_CHAT_ID (i nie ustawiaj CALLS=0)" };
+  const online = await callerReady(new Date());
+  const html = "📞 <b>Test połączenia</b>\nTak brzmi telefon od Jarvisa.";
+  return { online, ...(await callOrVoice(html, "Cześć, tu Jarvis. To testowe połączenie. Jeśli mnie słyszysz, wszystko działa.", new Date(), 0, dry)) };
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -114,6 +130,7 @@ export async function GET(request: Request): Promise<Response> {
   else if (send === "voice") tasks.push(["voice", () => voiceSample(q.get("voice"), dry)]);
   else if (send === "research") tasks.push(["research", () => research(now, dry)]);
   else if (send === "cleanup") tasks.push(["cleanup", () => cleanupNow(dry)]);
+  else if (send === "call") tasks.push(["call", () => testCall(dry)]);
   else if (send === "setwebhook") tasks.push(["setwebhook", () => registerWebhook(new URL(request.url).origin, dry)]);
   else {
     if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) {
