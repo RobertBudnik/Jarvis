@@ -173,14 +173,78 @@ export function appLoginMessage(link: string, code: string): string {
 /** Dopisek pod odpowiedzią, gdy odpowiedział Groq (tylko w tekście – głos go nie czyta). */
 export const GROQ_TAG = "\n\n<i>⚡ Groq</i>";
 
-/** Research z internetu na żądanie: punkty od modelu + źródła wyłącznie z wyników wyszukiwarki. */
+// ---------- /szukaj: czytelny wynik z modelu z wyszukiwarką ----------
+// GPT-OSS często zwraca markdown, tabele i znaczniki cytowań „【…】” – Telegram ich nie renderuje,
+// więc tekst czyścimy i składamy sami: krótkie punkty „nagłówek – zdanie”, odstęp, źródła jako domeny.
+
+export interface WebPoint { head: string | null; body: string }
+
+const POINT_MAX = 220;
+
+function cutWords(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max * 0.6)).replace(/[\s,;:–-]+$/, "")}…`;
+}
+
+/** Tekst z modelu → max 5 krótkich punktów (nagłówek opcjonalny). Odporne na markdown, tabele, jeden blok tekstu. */
+export function webPoints(text: string, max = 5): WebPoint[] {
+  const clean = text
+    .replace(/【[^】]*】/g, "")                                  // cytowania GPT-OSS
+    .replace(/\[([^\]]+)\]\((?:https?:)?[^)]*\)/g, "$1")        // [tekst](link) → tekst
+    .replace(/https?:\/\/\S+/g, "")                             // gołe adresy (źródła dajemy osobno)
+    .replace(/\*\*|__|`/g, "");
+  const lines: string[] = [];
+  for (const raw of clean.split("\n")) {
+    let l = raw.trim();
+    if (!l || /^#{1,6}\s/.test(l) || /^\|?[\s:|-]+\|?$/.test(l)) continue;   // nagłówki markdown, separatory tabel
+    if (l.startsWith("|")) l = l.split("|").map((c) => c.trim()).filter(Boolean).join(" – ");  // wiersz tabeli
+    lines.push(l);
+  }
+  const bulletRe = /^(?:[•\-*·]|\d+[.)])\s+/;
+  const bullets = lines.filter((l) => bulletRe.test(l));
+  const items = bullets.length >= 2
+    ? bullets.map((l) => l.replace(bulletRe, ""))
+    : lines.join(" ").split(/(?<=[.!?])\s+(?=[A-ZĄĆĘŁŃÓŚŹŻ0-9„"])/);
+  const out: WebPoint[] = [];
+  for (const item of items) {
+    const t = item.replace(/\s+/g, " ").replace(/^[•\-*·]\s*/, "").trim();
+    if (t.length < 3) continue;
+    const m = t.match(/^(.{2,60}?)\s+[–—-]\s+(.+)$/) ?? t.match(/^([^:]{2,60}):\s+(.+)$/);
+    const head = m ? m[1].trim().replace(/[.:]$/, "") : null;
+    const body = m ? m[2].trim() : t;
+    out.push({ head, body: cutWords(body, POINT_MAX - (head?.length ?? 0)) });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** To samo do przeczytania głosem. */
+export function webSpoken(text: string): string {
+  return webPoints(text).map((p) => (p.head ? `${p.head}: ${p.body}` : p.body)).join(" ") || "Nie znalazłem konkretnych informacji.";
+}
+
+function domainOf(url: string): string {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
+}
+
+/** Research z internetu na żądanie: czytelne punkty + źródła (domeny) wyłącznie z wyników wyszukiwarki. */
 export function webResearchMessage(query: string, text: string, sources: { title: string; url: string }[]): string {
-  const points = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6).map((l) => esc(l.startsWith("•") ? l : `• ${l.replace(/^[-*]\s*/, "")}`));
-  const lines = [`🔎 <b>${esc(query.slice(0, 120))}</b>`, "", ...(points.length ? points : ["• Nie znalazłem konkretnych informacji."])];
-  lines.push("", sources.length
-    ? ["<b>Źródła:</b>", ...sources.map((src, i) => `${i + 1}. <a href="${esc(src.url)}">${esc(src.title)}</a>`)].join("\n")
-    : "<i>Brak źródeł z wyszukiwarki – traktuj to ostrożnie.</i>");
-  return lines.join("\n");
+  const points = webPoints(text);
+  const body = points.length
+    ? points.map((p) => `• ${p.head ? `<b>${esc(p.head)}</b> – ` : ""}${esc(p.body)}`).join("\n\n")
+    : "• Nie znalazłem konkretnych informacji.";
+  const seen = new Set<string>();
+  const links: string[] = [];
+  for (const src of sources) {
+    const d = domainOf(src.url);
+    if (!d || seen.has(d)) continue;
+    seen.add(d);
+    links.push(`<a href="${esc(src.url)}">${esc(d)}</a>`);
+    if (links.length >= 4) break;
+  }
+  const footer = links.length ? `🔗 <b>Źródła:</b> ${links.join(" · ")}` : "<i>Brak źródeł z wyszukiwarki – traktuj to ostrożnie.</i>";
+  return `🔎 <b>${esc(query.slice(0, 120))}</b>\n\n${body}\n\n${footer}`;
 }
 
 export function webUsageMessage(): string {
