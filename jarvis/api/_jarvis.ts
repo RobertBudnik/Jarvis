@@ -7,7 +7,7 @@ import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { mapTopics, pickTopics, topicsPrompt } from "../lib/gemini.js";
 import { briefMessage, missedCallMessage, planMessage, researchMessage, webResearchMessage } from "../lib/messages.js";
-import { copyMessage, deleteMessages, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
+import { copyMessage, deleteMessages, escapeHtml, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
 import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
@@ -141,12 +141,20 @@ export async function withProviders<T>(label: string, run: Record<Provider, () =
   throw first;
 }
 
-/** Research z internetu na żądanie (/szukaj, intencja „web”) – zawsze Groq Compound. */
+/** Research z internetu na żądanie (/szukaj, intencja „web”) – zawsze Groq (GPT-OSS + browser_search). */
 export async function webResearch(query: string, now: Date) {
   if (!groqConfigured(process.env)) {
     return { html: "🔎 Wyszukiwanie w internecie wymaga klucza Groq (GROQ_API_KEY w Vercelu).", spoken: "Wyszukiwanie w internecie wymaga klucza Groq.", sources: 0 };
   }
-  const r = await groqWebSearch({ apiKey: env("GROQ_API_KEY"), query, today: warsawDate(now), model: process.env.GROQ_SEARCH_MODEL?.trim() || undefined });
+  let r: Awaited<ReturnType<typeof groqWebSearch>>;
+  try {
+    r = await groqWebSearch({ apiKey: env("GROQ_API_KEY"), query, today: warsawDate(now), model: process.env.GROQ_SEARCH_MODEL?.trim() || undefined });
+  } catch (e) {
+    console.error("wyszukiwanie Groq:", e);
+    const status = (e as { status?: number })?.status;
+    const why = status === 429 ? "dzienny limit wyszukiwań się skończył – spróbuj później" : e instanceof Error ? e.message.replace(/^Groq: /, "").slice(0, 200) : String(e);
+    return { html: `🔎 Nie udało się wyszukać (Groq: ${escapeHtml(why)}).`, spoken: "Nie udało się teraz wyszukać w internecie.", sources: 0, model: undefined };
+  }
   return { html: webResearchMessage(query, r.text, r.sources), spoken: r.text.replace(/•/g, "").trim() || "Nie znalazłem konkretnych informacji.", sources: r.sources.length, model: r.model };
 }
 

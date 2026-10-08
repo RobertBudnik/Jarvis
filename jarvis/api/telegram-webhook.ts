@@ -2,7 +2,7 @@
 //   • tekst / głosówka → Gemini rozpoznaje intencję: przypomnienie, dopytanie o godzinę, plan dnia, brief, research albo rozmowa,
 //   • przypomnienie → wydarzenie „⏰ …” w Google Calendar (konto serwisowe) + przycisk „Cofnij”,
 //   • komendy bez AI: /plan (/dziś, „/plan jutro”), /jutro, /brief, /research (/tematy), /help (/start, /pomoc);
-//     /szukaj temat (/wyszukaj, /web) – research z internetu przez Groq Compound (też intencja „web”);
+//     /szukaj temat (/wyszukaj, /web) – research z internetu przez Groq (browser_search) (też intencja „web”);
 //   • AI: główny dostawca z ustawień (Gemini albo Groq), drugi jako zapas; odpowiedź Groq ma dopisek „⚡ Groq”;
 //     nieznana komenda → krótka lista dostępnych.
 //   • research (komenda albo prośba) jest przypinany – poranne czyszczenie czatu go omija.
