@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chatModels, extractSources, groqChat, groqTranscribe, groqWebSearch, providerOrder, DEFAULT_CHAT_MODELS } from "../lib/groq.ts";
+import { chatModels, extractSources, groqChat, groqTranscribe, groqWebSearch, providerOrder, searchRequestExtras, DEFAULT_CHAT_MODELS } from "../lib/groq.ts";
 import { analyzeIntent, parseIntent, resolveCommand } from "../lib/assistant.ts";
 import { helpConfigFromEnv, helpMessage, webResearchMessage, geminiErrorMessage } from "../lib/messages.ts";
 import { validateSetting, currentSettings } from "../lib/settings.ts";
@@ -81,16 +81,23 @@ test("źródła tylko z wyników wyszukiwarki: odpornie, bez duplikatów i dziwn
   assert.equal(extractSources({ executed_tools: [{ search_results: Array.from({ length: 9 }, (_, i) => ({ title: `${i}`, url: `https://x.example/${i}` })) }] }).length, 5);
 });
 
-test("groqWebSearch: Compound, prompt po polsku, źródła z executed_tools", async () => {
-  await withFetch(() => ok("• Punkt pierwszy\n• Punkt drugi", { executed_tools: [{ search_results: { results: [{ title: "Źródło", url: "https://s.example" }] } }] }), async (calls) => {
+test("groqWebSearch: GPT-OSS z narzędziem browser_search, źródła z search_results.results", async () => {
+  await withFetch(() => ok("• Punkt pierwszy\n• Punkt drugi", { executed_tools: [{ type: "search", search_results: { results: [{ title: "Źródło", url: "https://s.example" }] } }] }), async (calls) => {
     const r = await groqWebSearch({ apiKey: "K", query: "nowości w Gemini", today: "2026-10-08" });
-    assert.equal(r.model, "groq/compound");
+    assert.equal(r.model, "openai/gpt-oss-120b");
     assert.deepEqual(r.sources, [{ title: "Źródło", url: "https://s.example" }]);
     const body = JSON.parse(String(calls[0].init.body));
-    assert.equal(body.model, "groq/compound");
+    assert.equal(body.model, "openai/gpt-oss-120b");
+    assert.deepEqual(body.tools, [{ type: "browser_search" }]);
+    assert.equal(body.tool_choice, "required");
     assert.match(body.messages[0].content, /PO POLSKU w 3–5 krótkich punktach/);
     assert.equal(body.messages[1].content, "nowości w Gemini");
   });
+});
+
+test("wyszukiwarka: systemy groq/* bez parametru tools (Compound wyłączony 21.09.2026)", () => {
+  assert.deepEqual(searchRequestExtras("groq/compound"), {});
+  assert.deepEqual(searchRequestExtras("openai/gpt-oss-20b"), { tools: [{ type: "browser_search" }], tool_choice: "required" });
 });
 
 test("intencja web i komenda /szukaj", () => {

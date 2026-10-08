@@ -1,12 +1,13 @@
 // Groq (darmowy plan) – drugi „mózg” Jarvisa obok Gemini: rozmowa (Llama), głosówki (Whisper),
-// research z internetu (Compound – model z wbudowaną wyszukiwarką). API zgodne z OpenAI.
+// research z internetu (GPT-OSS z wbudowanym narzędziem browser_search). API zgodne z OpenAI.
+// Uwaga: Groq wyłączył Compound (groq/compound) 21.09.2026 – następca: openai/gpt-oss-120b + browser_search.
 // Limity darmowego planu (z zestawień 2026, niesprawdzone oficjalnie): llama-3.3-70b ok. 1000/dzień,
-// llama-3.1-8b-instant ok. 14 400/dzień, Compound ok. 250/dzień – faktyczne w console.groq.com.
+// llama-3.1-8b-instant ok. 14 400/dzień – faktyczne w console.groq.com.
 // Bez importów z innych plików lib/ (testy działają na --experimental-strip-types).
 
 const API = "https://api.groq.com/openai/v1";
 export const DEFAULT_CHAT_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
-export const DEFAULT_SEARCH_MODEL = "groq/compound";
+export const DEFAULT_SEARCH_MODEL = "openai/gpt-oss-120b";
 export const DEFAULT_STT_MODEL = "whisper-large-v3-turbo";
 
 export type Provider = "gemini" | "groq";
@@ -92,8 +93,9 @@ export async function groqTranscribe(o: { apiKey: string; audio: { base64: strin
 export interface WebSource { title: string; url: string }
 
 /**
- * Źródła z odpowiedzi Compound – TYLKO z wyników wyszukiwarki (executed_tools[].search_results),
- * nigdy z treści odpowiedzi (zero zmyślonych linków). Dokładny kształt pola niesprawdzony z dokumentacją,
+ * Źródła – TYLKO z wyników wyszukiwarki (executed_tools[].search_results; dla browser_search wg zgłoszeń
+ * użytkowników: search_results.results[{title,url}]), nigdy z treści odpowiedzi (zero zmyślonych linków).
+ * Dokładny kształt pola niesprawdzony z dokumentacją,
  * więc szukamy odpornie: obiekty z polem url (http/https) i title gdziekolwiek w search_results.
  */
 export function extractSources(message: any, max = 5): WebSource[] {
@@ -122,13 +124,22 @@ Konkretnie: co się wydarzyło, kiedy, kto. Bez wstępu, bez podsumowania, bez m
 Jeśli nie znalazłeś wiarygodnych informacji – napisz to wprost w jednym punkcie.`;
 }
 
-/** Research z internetu na żądanie: Groq Compound sam wyszukuje; zwraca punkty i źródła z wyszukiwarki. */
+/**
+ * Wyszukiwarka po stronie Groq: modele GPT-OSS – narzędzie browser_search (wymuszone); systemy groq/*
+ * (np. dawny Compound, gdyby wrócił w GROQ_SEARCH_MODEL) szukają same, bez parametru tools.
+ */
+export function searchRequestExtras(model: string): Record<string, unknown> {
+  return model.startsWith("groq/") ? {} : { tools: [{ type: "browser_search" }], tool_choice: "required" };
+}
+
+/** Research z internetu na żądanie: model z wyszukiwarką Groq; zwraca punkty i źródła z wyszukiwarki. */
 export async function groqWebSearch(o: { apiKey: string; query: string; today: string; model?: string }): Promise<{ text: string; sources: WebSource[]; model: string }> {
   const model = o.model || DEFAULT_SEARCH_MODEL;
   const data = await post(o.apiKey, "/chat/completions", {
     model,
     messages: [{ role: "system", content: webSearchSystem(o.today) }, { role: "user", content: o.query.slice(0, 500) }],
     temperature: 0.2,
+    ...searchRequestExtras(model),
   }, 45_000);
   const message = data?.choices?.[0]?.message ?? {};
   return { text: String(message.content ?? "").trim(), sources: extractSources(message), model };

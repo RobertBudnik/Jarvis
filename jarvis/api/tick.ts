@@ -17,7 +17,7 @@
 //   /api/tick?key=...&send=setwebhook    – jednorazowo: podłącz rozmowę z Jarvisem (Telegram → /api/telegram-webhook)
 //   /api/tick?key=...&send=call          – „Jarvis dzwoni”: testowe połączenie z Maca (&dry=1 = podgląd)
 //   /api/tick?key=...&send=groq          – test Groq: przykładowa wiadomość → intencja (bez wysyłania; &text=… własna)
-//   /api/tick?key=...&send=groq&web=temat – test wyszukiwania w internecie (Groq Compound), bez wysyłania
+//   /api/tick?key=...&send=groq&web=temat – test wyszukiwania w internecie (Groq browser_search), bez wysyłania
 //
 // „Jarvis dzwoni” (CALLER_CHAT_ID, program caller/ na Macu): gdy Mac wysłał ping w ciągu 3 min,
 // przypomnienia idą jako polecenie „zadzwoń” do konta Jarvisa; inaczej – głosówka jak zwykle.
