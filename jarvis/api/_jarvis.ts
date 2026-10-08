@@ -3,10 +3,10 @@
 import { env } from "../lib/env.js";
 import { gatherBrief } from "../lib/gather.js";
 import { fetchEvents } from "../lib/calendar.js";
-import { polishDateLabel, warsawToUtc } from "../lib/time.js";
+import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
-import { pickTopics } from "../lib/gemini.js";
-import { briefMessage, missedCallMessage, planMessage, researchMessage } from "../lib/messages.js";
+import { mapTopics, pickTopics, topicsPrompt } from "../lib/gemini.js";
+import { briefMessage, missedCallMessage, planMessage, researchMessage, webResearchMessage } from "../lib/messages.js";
 import { copyMessage, deleteMessages, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
 import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
@@ -15,7 +15,8 @@ import { deleteEvent, eventIdFor, insertEvent, parseServiceAccount } from "../li
 import { addViaScript, deleteViaScript, readStore, saveToStore, scriptConfig } from "../lib/appscript.js";
 import { applySettings, envDefaults } from "../lib/settings.js";
 import { EXACT_MARK } from "../lib/calendar.js";
-import { checkWhen, detectIntent, intentPrompt, type Analysis } from "../lib/assistant.js";
+import { analyzeIntent, checkWhen, detectIntent, intentPrompt, type Analysis } from "../lib/assistant.js";
+import { chatModels, groqChat, groqConfigured, groqTranscribe, groqWebSearch, providerOrder, type Provider } from "../lib/groq.js";
 import { callCaption, callerOnline, callId, callsEnabled, CALL_VALID_MS } from "../lib/caller.js";
 
 export const geminiModel = () => env("GEMINI_MODEL", "gemini-3.8-flash");
@@ -106,8 +107,47 @@ export async function briefParts(now: Date): Promise<{ html: string; spoken: str
 
 export async function researchParts(now: Date, today: string) {
   const { items, failed } = await fetchNews(parseFeedList(process.env.NEWS_FEEDS), now);
-  const topics = await pickTopics({ apiKey: env("GEMINI_API_KEY"), model: geminiModel(), items, today });
-  return { articles: items.length, topics, html: researchMessage(topics, failed) };
+  const { result: topics, via } = await withProviders("research", {
+    gemini: () => pickTopics({ apiKey: env("GEMINI_API_KEY"), model: geminiModel(), items, today }),
+    groq: async () => {
+      if (!items.length) return [];
+      const r = await groqChat({
+        apiKey: env("GROQ_API_KEY"), models: chatModels(process.env), json: true, timeoutMs: 40_000,
+        prompt: `${topicsPrompt(items, today)}\n\nOdpowiedz wyłącznie JSON-em: {"topics":[{"id":liczba,"title":"…","angle":"…"}]}`,
+      });
+      return mapTopics(r.text, items);
+    },
+  });
+  return { articles: items.length, topics, via, html: researchMessage(topics, failed) };
+}
+
+// ---------- dostawcy AI: Gemini i Groq (kolejność z ustawień, drugi = zapas) ----------
+
+/**
+ * Wykonuje zadanie u głównego dostawcy (AI_PRIMARY), a przy jego błędzie (limit, przeciążenie, timeout…)
+ * u drugiego. Brak klucza Groq = tylko Gemini, jak dawniej. Błąd obu → błąd głównego.
+ */
+export async function withProviders<T>(label: string, run: Record<Provider, () => Promise<T>>): Promise<{ result: T; via: Provider }> {
+  const order = providerOrder(process.env);
+  if (!order.length) throw new Error("Brak klucza AI (GEMINI_API_KEY albo GROQ_API_KEY)");
+  let first: unknown = null;
+  for (const p of order) {
+    try { return { result: await run[p](), via: p }; }
+    catch (e) {
+      console.error(`${label}: ${p} zawiódł${order.length > 1 && p === order[0] ? " – próbuję drugiego dostawcy" : ""}`, e);
+      first ??= e;
+    }
+  }
+  throw first;
+}
+
+/** Research z internetu na żądanie (/szukaj, intencja „web”) – zawsze Groq Compound. */
+export async function webResearch(query: string, now: Date) {
+  if (!groqConfigured(process.env)) {
+    return { html: "🔎 Wyszukiwanie w internecie wymaga klucza Groq (GROQ_API_KEY w Vercelu).", spoken: "Wyszukiwanie w internecie wymaga klucza Groq.", sources: 0 };
+  }
+  const r = await groqWebSearch({ apiKey: env("GROQ_API_KEY"), query, today: warsawDate(now), model: process.env.GROQ_SEARCH_MODEL?.trim() || undefined });
+  return { html: webResearchMessage(query, r.text, r.sources), spoken: r.text.replace(/•/g, "").trim() || "Nie znalazłem konkretnych informacji.", sources: r.sources.length, model: r.model };
 }
 
 /** Plan dnia z CALENDAR_ICS_URL dla dowolnej daty ("YYYY-MM-DD"). */
@@ -203,7 +243,67 @@ export async function analyzeMessage(o: {
   const nowLabel = new Intl.DateTimeFormat("pl-PL", { ...tz, hour: "2-digit", minute: "2-digit" }).format(o.now);
   const weekday = new Intl.DateTimeFormat("pl-PL", { ...tz, weekday: "long" }).format(o.now);
   const today = new Intl.DateTimeFormat("en-CA", { ...tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(o.now);
-  const promptFor = (hint?: string) => intentPrompt({ nowLabel, today, weekday, context: o.context, text: o.text, hint });
+  const promptFor = (hint?: string, text: string | null = o.text) => intentPrompt({ nowLabel, today, weekday, context: o.context, text, hint });
+  try {
+    const { result, via } = await withProviders("rozmowa", {
+      gemini: () => analyzeWithGemini(o, promptFor),
+      groq: () => analyzeWithGroq(o, promptFor),
+    });
+    o.tm.via = via;
+    o.tm.intent = result.intent.intent;
+    return { ...result, via };
+  } catch (e) {
+    o.tm.intent = "error";
+    throw e;
+  }
+}
+
+/** Test Groq z przeglądarki (send=groq): analiza przykładowej wiadomości tylko przez Groq, bez wysyłania. */
+export async function testGroqIntent(text: string, now: Date) {
+  const tm: Record<string, string | number> = {};
+  const tz = { timeZone: "Europe/Warsaw" } as const;
+  const promptFor: PromptFor = (hint, t = text) => intentPrompt({
+    nowLabel: new Intl.DateTimeFormat("pl-PL", { ...tz, hour: "2-digit", minute: "2-digit" }).format(now),
+    weekday: new Intl.DateTimeFormat("pl-PL", { ...tz, weekday: "long" }).format(now),
+    today: warsawDate(now), context: null, text: t, hint,
+  });
+  const analysis = await analyzeWithGroq({ text, tm }, promptFor);
+  return { text, intent: analysis.intent, incomplete: analysis.incomplete, model: tm.groqModel, ms: tm.groq, retry: tm.retry ?? null };
+}
+
+type PromptFor = (hint?: string, text?: string | null) => string;
+type AnalyzeInput = { text: string | null; audio?: { base64: string; mime: string }; tm: Record<string, string | number> };
+
+/** Groq: głosówka → Whisper → tekst; potem Llama (70B, przy limicie 8B) zwraca ten sam JSON co Gemini. */
+async function analyzeWithGroq(o: AnalyzeInput, promptFor: PromptFor): Promise<Analysis> {
+  const apiKey = env("GROQ_API_KEY");
+  let t = Date.now();
+  let heard = "";
+  if (o.audio) {
+    heard = await groqTranscribe({ apiKey, audio: o.audio, model: process.env.GROQ_STT_MODEL?.trim() || undefined });
+    o.tm.whisper = Date.now() - t;
+    if (!heard) throw new Error("Groq Whisper: pusta transkrypcja");
+  }
+  const text = o.audio ? heard : o.text;
+  const ask = async (hint?: string) => {
+    const r = await groqChat({ apiKey, models: chatModels(process.env), prompt: promptFor(hint, text), json: true });
+    o.tm.groqModel = r.model;
+    return analyzeIntent(r.text, false);
+  };
+  t = Date.now();
+  let analysis = await ask();
+  o.tm.groq = Date.now() - t;
+  if (analysis.incomplete) {
+    o.tm.retry = analysis.incomplete;
+    t = Date.now();
+    const second = await ask(analysis.incomplete).catch((e) => { console.error(e); return null; });
+    o.tm.groq2 = Date.now() - t;
+    if (second && !second.incomplete) analysis = second;
+  }
+  return { ...analysis, heard };
+}
+
+async function analyzeWithGemini(o: AnalyzeInput, promptFor: PromptFor): Promise<Analysis> {
   let t = Date.now();
   try {
     let analysis = await detectIntent({ apiKey: env("GEMINI_API_KEY"), model: chatModel(), prompt: promptFor(), audio: o.audio });
@@ -216,11 +316,9 @@ export async function analyzeMessage(o: {
       o.tm.gemini2 = Date.now() - t;
       if (second && (!second.incomplete || !analysis.heard)) analysis = { ...second, heard: second.heard || analysis.heard };
     }
-    o.tm.intent = analysis.intent.intent;
     return analysis;
   } catch (e) {
     if (o.tm.gemini === undefined) o.tm.gemini = Date.now() - t;
-    o.tm.intent = "error";
     throw e;
   }
 }

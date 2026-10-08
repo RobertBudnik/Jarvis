@@ -2,6 +2,8 @@
 //   • tekst / głosówka → Gemini rozpoznaje intencję: przypomnienie, dopytanie o godzinę, plan dnia, brief, research albo rozmowa,
 //   • przypomnienie → wydarzenie „⏰ …” w Google Calendar (konto serwisowe) + przycisk „Cofnij”,
 //   • komendy bez AI: /plan (/dziś, „/plan jutro”), /jutro, /brief, /research (/tematy), /help (/start, /pomoc);
+//     /szukaj temat (/wyszukaj, /web) – research z internetu przez Groq Compound (też intencja „web”);
+//   • AI: główny dostawca z ustawień (Gemini albo Groq), drugi jako zapas; odpowiedź Groq ma dopisek „⚡ Groq”;
 //     nieznana komenda → krótka lista dostępnych.
 //   • research (komenda albo prośba) jest przypinany – poranne czyszczenie czatu go omija.
 // Głosem odpowiadamy tylko na głos. Odpowiadamy wyłącznie na czat TELEGRAM_CHAT_ID.
@@ -14,10 +16,11 @@ import { loginCode, loginToken } from "../lib/session.js";
 import { warsawDate } from "../lib/time.js";
 import { readUpdate, replyMode, type Analysis, type Incoming, type Intent } from "../lib/assistant.js";
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
-import { appLoginMessage, geminiErrorMessage, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage } from "../lib/messages.js";
+import { appLoginMessage, geminiErrorMessage, GROQ_TAG, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage, webUsageMessage } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
-import { analyzeMessage, briefParts, calendarBackend, clearChat, loadSettings, missedCall, NOT_CONFIGURED, planFor, saveReminder, sendResearch, storeState, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
+import { analyzeMessage, webResearch, briefParts, calendarBackend, clearChat, loadSettings, missedCall, NOT_CONFIGURED, planFor, saveReminder, sendResearch, storeState, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
 import { callerStatus, readCallerUpdate } from "../lib/caller.js";
+import { providerOrder } from "../lib/groq.js";
 
 const token = () => env("TELEGRAM_BOT_TOKEN");
 const chatId = () => env("TELEGRAM_CHAT_ID");
@@ -60,6 +63,12 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
         await sendTyping({ token: token(), chatId: chatId() });
         return sendResearch(now, today, false, inc.messageId);
       }
+      case "szukaj": {
+        if (!inc.args) return telegram(webUsageMessage(), false, { replyTo: inc.messageId });
+        await sendTyping({ token: token(), chatId: chatId() });
+        const w = await webResearch(inc.args, now);
+        return telegram(w.html, false, { replyTo: inc.messageId });
+      }
       case "help": {
         const { state } = await loadSettings();
         const calls = callerStatus(process.env, state.callerSeen, now);
@@ -92,14 +101,16 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
     await typing;
   } catch (e) {
     console.error(e);
-    return telegram(geminiErrorMessage(e), false, { replyTo: inc.messageId });
+    return telegram(geminiErrorMessage(e, providerOrder(process.env).length > 1), false, { replyTo: inc.messageId });
   }
   const intent: Intent = analysis.intent;
   // Przy głosówce pokazujemy, co Jarvis usłyszał – od razu widać, czy błąd jest w rozpoznaniu mowy.
   // Linijka idzie tylko do tekstu; głosówka czyta samą odpowiedź.
   const heard = inc.kind === "voice" && analysis.heard ? heardMessage(analysis.heard) : "";
+  // Dopisek „⚡ Groq” tylko w tekście; głos czyta samą odpowiedź (spoken liczony z html bez dopisku).
+  const tag = analysis.via === "groq" ? GROQ_TAG : "";
   const reply = (html: string, m: "voice" | "text", replyTo?: number, spoken?: string, keyboard?: InlineKeyboard) =>
-    answer(heard + html, m, replyTo, spoken ?? cleanForSpeech(html), keyboard);
+    answer(heard + html + tag, m, replyTo, spoken ?? cleanForSpeech(html), keyboard);
 
   switch (intent.intent) {
     case "reminder": {
@@ -120,6 +131,10 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
       return reply(b.html, mode, inc.messageId, b.spoken);
     }
     case "research": return sendResearch(now, today, false, inc.messageId);
+    case "web": {
+      const w = await webResearch(intent.query, now);
+      return reply(w.html, mode, inc.messageId, w.spoken);
+    }
     case "chat": return reply(escapeHtml(intent.reply), mode, inc.messageId);
   }
 }

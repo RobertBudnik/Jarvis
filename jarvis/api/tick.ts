@@ -16,6 +16,8 @@
 //   /api/tick?key=...&send=cleanup       – wyczyść czat teraz (wysyła „🧹” i usuwa wszystko przed nim oprócz przypiętej)
 //   /api/tick?key=...&send=setwebhook    – jednorazowo: podłącz rozmowę z Jarvisem (Telegram → /api/telegram-webhook)
 //   /api/tick?key=...&send=call          – „Jarvis dzwoni”: testowe połączenie z Maca (&dry=1 = podgląd)
+//   /api/tick?key=...&send=groq          – test Groq: przykładowa wiadomość → intencja (bez wysyłania; &text=… własna)
+//   /api/tick?key=...&send=groq&web=temat – test wyszukiwania w internecie (Groq Compound), bez wysyłania
 //
 // „Jarvis dzwoni” (CALLER_CHAT_ID, program caller/ na Macu): gdy Mac wysłał ping w ciągu 3 min,
 // przypomnienia idą jako polecenie „zadzwoń” do konta Jarvisa; inaczej – głosówka jak zwykle.
@@ -30,7 +32,9 @@ import { reminderMessage } from "../lib/messages.js";
 import { setMyCommands, setWebhook } from "../lib/telegram.js";
 import { MENU_COMMANDS } from "../lib/assistant.js";
 import { spokenReminder } from "../lib/spoken.js";
-import { briefParts, callerReady, callOrVoice, cleanupBefore, loadSettings, sendResearch, storeState, telegram, voiceOrText } from "./_jarvis.js";
+import { briefParts, callerReady, callOrVoice, cleanupBefore, loadSettings, sendResearch, storeState, telegram, testGroqIntent, voiceOrText, webResearch } from "./_jarvis.js";
+import { groqConfigured } from "../lib/groq.js";
+import { htmlToText } from "../lib/messages.js";
 import { callsEnabled } from "../lib/caller.js";
 
 async function brief(now: Date, dry: boolean) {
@@ -111,6 +115,17 @@ async function testCall(dry: boolean) {
   return { online, ...(await callOrVoice(html, "Cześć, tu Jarvis. To testowe połączenie. Jeśli mnie słyszysz, wszystko działa.", new Date(), 0, dry)) };
 }
 
+/** Test Groq (send=groq) – nic nie wysyła na Telegram. */
+async function testGroq(now: Date, text: string | null, web: string | null) {
+  if (!groqConfigured(process.env)) return { skipped: "brak GROQ_API_KEY w Vercelu" };
+  const started = Date.now();
+  if (web) {
+    const w = await webResearch(web.slice(0, 300), now);
+    return { web, model: w.model, sources: w.sources, ms: Date.now() - started, text: htmlToText(w.html) };
+  }
+  return testGroqIntent((text || "przypomnij mi jutro o wpół do ósmej o kolokwium z sieci").slice(0, 500), now);
+}
+
 export async function GET(request: Request): Promise<Response> {
   const q = new URL(request.url).searchParams;
   const secret = env("CRON_SECRET");
@@ -131,6 +146,7 @@ export async function GET(request: Request): Promise<Response> {
   else if (send === "research") tasks.push(["research", () => research(now, dry)]);
   else if (send === "cleanup") tasks.push(["cleanup", () => cleanupNow(dry)]);
   else if (send === "call") tasks.push(["call", () => testCall(dry)]);
+  else if (send === "groq") tasks.push(["groq", () => testGroq(now, q.get("text"), q.get("web"))]);
   else if (send === "setwebhook") tasks.push(["setwebhook", () => registerWebhook(new URL(request.url).origin, dry)]);
   else {
     if (inWindow(warsawToUtc(today, env("BRIEF_TIME", "07:30")), w)) {

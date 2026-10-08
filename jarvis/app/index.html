@@ -118,6 +118,12 @@
     <button type="button" class="link" id="clear-now">Wyczyść czat teraz</button>
   </div>
 
+  <div class="eyebrow pad">Model AI</div>
+  <div class="card form">
+    <div class="field row between"><label for="s-aiPrimary">Główny model<small>drugi działa jako zapas przy limicie albo awarii</small></label>
+      <select id="s-aiPrimary" data-key="aiPrimary"><option value="gemini">Gemini</option><option value="groq">Groq (Llama)</option></select></div>
+  </div>
+
   <div class="eyebrow pad">Personalizacja</div>
   <div class="card form">
     <div class="field"><label for="s-userName">Jak Jarvis ma się do Ciebie zwracać</label><input id="s-userName" data-key="userName" maxlength="40"></div>
