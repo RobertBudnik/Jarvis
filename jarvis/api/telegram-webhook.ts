@@ -14,11 +14,12 @@ import { env, json } from "../lib/env.js";
 import { safeEqual } from "../lib/auth.js";
 import { loginCode, loginToken } from "../lib/session.js";
 import { warsawDate } from "../lib/time.js";
-import { readUpdate, replyMode, type Analysis, type Incoming, type Intent } from "../lib/assistant.js";
+import { readUpdate, replyMode, WORD_SETTINGS, type Analysis, type Incoming, type Intent } from "../lib/assistant.js";
 import { answerCallback, downloadFile, escapeHtml, removeKeyboard, sendTyping, type InlineKeyboard } from "../lib/telegram.js";
-import { appLoginMessage, geminiErrorMessage, GROQ_TAG, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, unknownCommandMessage, webUsageMessage } from "../lib/messages.js";
+import { appLoginMessage, geminiErrorMessage, GROQ_TAG, heardMessage, helpConfigFromEnv, helpMessage, reminderSavedMessage, settingConfirmMessage, settingDoneMessage, unknownCommandMessage, webUsageMessage } from "../lib/messages.js";
+import { validateSetting, wordSettingValue } from "../lib/settings.js";
 import { cleanForSpeech } from "../lib/spoken.js";
-import { analyzeMessage, webResearch, briefParts, calendarBackend, clearChat, loadSettings, missedCall, NOT_CONFIGURED, planFor, saveReminder, sendResearch, storeState, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
+import { analyzeMessage, forgetMemory, loadMemory, remember, storeSettings, undoLastReminder, weatherFor, webResearch, briefParts, calendarBackend, clearChat, loadSettings, missedCall, NOT_CONFIGURED, planFor, saveReminder, sendResearch, storeState, telegram, undoReminder, voiceOrText } from "./_jarvis.js";
 import { callerStatus, readCallerUpdate } from "../lib/caller.js";
 import { providerOrder } from "../lib/groq.js";
 
@@ -39,6 +40,24 @@ async function answer(html: string, mode: "voice" | "text", replyTo?: number, sp
   return telegram(html, false, { replyTo, keyboard });
 }
 
+async function helpHtml(now: Date): Promise<string> {
+  const { state } = await loadSettings();
+  return helpMessage({ ...helpConfigFromEnv(process.env), calls: callerStatus(process.env, state.callerSeen, now) });
+}
+
+function appHtml(origin: string): string {
+  const secret = env("CRON_SECRET");
+  const link = `${origin}/api/app?a=login&t=${encodeURIComponent(loginToken(secret))}`;
+  return appLoginMessage(link, loginCode(secret));
+}
+
+/** Zapis jak w aplikacji: przełączniki jako boolean, minuty jako liczba. */
+function storedValue(key: string, value: string): unknown {
+  return key === "voiceMessages" || key === "cleanup" ? value === "1" : key === "leadMinutes" ? Number(value) : value;
+}
+
+const CONFIRM_NO = { text: "❌ Nie", callback_data: "no" };
+
 /** Czasy kroków jednej wiadomości (ms) – trafiają jedną linią do logów Vercela. */
 type Timing = Record<string, string | number>;
 
@@ -52,6 +71,29 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
     await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Cofnięte" });
     await removeKeyboard({ token: token(), chatId: chatId(), messageId: inc.messageId }).catch(() => undefined);
     return telegram("↩️ Cofnięte – usunąłem to przypomnienie z kalendarza.", false, { replyTo: inc.messageId });
+  }
+
+  if (inc.kind === "confirm") {
+    await removeKeyboard({ token: token(), chatId: chatId(), messageId: inc.messageId }).catch(() => undefined);
+    if (inc.action === "cancel") {
+      await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Anulowane" });
+      return { cancelled: true };
+    }
+    if (inc.action === "clear") {
+      await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Czyszczę…" });
+      return clearChat(inc.messageId); // razem z pytaniem – czat ma zostać czysty
+    }
+    // Wartość z przycisku (np. „1”, „30”, „07:00”) – tylko ustawienia dozwolone w rozmowie.
+    const v = (WORD_SETTINGS as readonly string[]).includes(inc.key)
+      ? validateSetting(inc.key, wordSettingValue(inc.key, inc.value))
+      : { ok: false as const, error: "tego ustawienia nie zmienię w rozmowie" };
+    if (!v.ok) {
+      await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Nie udało się" });
+      return telegram(`⚠️ Nie mogę tego ustawić: ${escapeHtml(v.error)}.`, false, { replyTo: inc.messageId });
+    }
+    await storeSettings({ [inc.key]: storedValue(inc.key, v.value) });
+    await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Zmienione" });
+    return telegram(settingDoneMessage(inc.key, v.value), false, { replyTo: inc.messageId });
   }
 
   if (inc.kind === "command") {
@@ -69,17 +111,9 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
         const w = await webResearch(inc.args, now);
         return telegram(w.html, false, { replyTo: inc.messageId });
       }
-      case "help": {
-        const { state } = await loadSettings();
-        const calls = callerStatus(process.env, state.callerSeen, now);
-        return telegram(helpMessage({ ...helpConfigFromEnv(process.env), calls }), false, { replyTo: inc.messageId });
-      }
-      case "clear": return clearChat(inc.messageId); // bez odpowiedzi – czat ma zostać czysty
-      case "app": {
-        const secret = env("CRON_SECRET");
-        const link = `${origin}/api/app?a=login&t=${encodeURIComponent(loginToken(secret))}`;
-        return telegram(appLoginMessage(link, loginCode(secret)), false, { replyTo: inc.messageId });
-      }
+      case "help": return telegram(await helpHtml(now), false, { replyTo: inc.messageId });
+      case "clear": return clearChat(inc.messageId); // bez odpowiedzi – czat ma zostać czysty (kasuje też pamięć)
+      case "app": return telegram(appHtml(origin), false, { replyTo: inc.messageId });
       case "unknown": return telegram(unknownCommandMessage(inc.raw), false, { replyTo: inc.messageId });
     }
   }
@@ -92,12 +126,16 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
   // „pisze…” wysyłamy równolegle z pracą (bez czekania) – sendTyping nigdy nie rzuca błędem.
   const typing = sendTyping({ token: token(), chatId: chatId(), action: mode === "voice" ? "record_voice" : "typing" });
   const t = Date.now();
-  const audio = inc.kind === "voice" ? await downloadFile({ token: token(), fileId: inc.fileId }) : undefined;
-  if (audio) tm.download = Date.now() - t;
+  // Głosówka i pamięć rozmowy pobierane równolegle.
+  const [audio, mem] = await Promise.all([
+    inc.kind === "voice" ? downloadFile({ token: token(), fileId: inc.fileId }) : Promise.resolve(undefined),
+    loadMemory(now),
+  ]);
+  tm.load = Date.now() - t;
 
   let analysis: Analysis;
   try {
-    analysis = await analyzeMessage({ text: inc.kind === "text" ? inc.text : null, audio, context: inc.context, now, tm });
+    analysis = await analyzeMessage({ text: inc.kind === "text" ? inc.text : null, audio, context: inc.context, now, tm, memory: mem.memory });
     await typing;
   } catch (e) {
     console.error(e);
@@ -109,9 +147,20 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
   const heard = inc.kind === "voice" && analysis.heard ? heardMessage(analysis.heard) : "";
   // Dopisek „⚡ Groq” tylko w tekście; głos czyta samą odpowiedź (spoken liczony z html bez dopisku).
   const tag = analysis.via === "groq" ? GROQ_TAG : "";
-  const reply = (html: string, m: "voice" | "text", replyTo?: number, spoken?: string, keyboard?: InlineKeyboard) =>
-    answer(heard + html + tag, m, replyTo, spoken ?? cleanForSpeech(html), keyboard);
+  let said = ""; // co Jarvis odpowiedział – do pamięci rozmowy
+  let extra: Record<string, unknown> = {};
+  const reply = (html: string, m: "voice" | "text", replyTo?: number, spoken?: string, keyboard?: InlineKeyboard) => {
+    said = html;
+    return answer(heard + html + tag, m, replyTo, spoken ?? cleanForSpeech(html), keyboard);
+  };
+  const robertSaid = inc.kind === "text" ? inc.text : analysis.heard || "(głosówka)";
 
+  const result = await respond();
+  // Pamięć zapisujemy po odpowiedzi (Robert już ją ma); „wyczyść czat” pamięć kasuje, więc tu nic nie dopisujemy.
+  if (intent.intent !== "clear") await remember(mem.memory, robertSaid, said, now, extra).catch((e) => console.error("pamięć:", e));
+  return result;
+
+  async function respond(): Promise<unknown> {
   switch (intent.intent) {
     case "reminder": {
       const saved = await saveReminder({ key: inc.updateId, date: intent.date, time: intent.time, text: intent.text, now });
@@ -119,6 +168,7 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
       const html = reminderSavedMessage({ dateLabel: saved.dateLabel, time: intent.time, text: intent.text, soon: saved.soon, duplicate: saved.duplicate });
       const keyboard = { inline_keyboard: [[{ text: UNDO_LABEL, callback_data: `undo:${saved.undo}` }]] };
       const spoken = `Zapisane. ${saved.dateLabel}, o ${intent.time.replace(/^0/, "")}: ${intent.text}.`;
+      extra = { lastReminder: { undo: saved.undo, text: intent.text, at: now.getTime() } };
       return { saved, ...(await reply(html, mode, inc.messageId, spoken, keyboard)) };
     }
     case "ask_time": return reply(escapeHtml(intent.reply), mode, inc.messageId);
@@ -130,12 +180,28 @@ async function handle(inc: Exclude<Incoming, { kind: "ignore" }>, tm: Timing, or
       const b = await briefParts(now);
       return reply(b.html, mode, inc.messageId, b.spoken);
     }
-    case "research": return sendResearch(now, today, false, inc.messageId);
+    case "research": said = "(tematy tygodnia – research)"; return sendResearch(now, today, false, inc.messageId);
+    case "weather": return reply(await weatherFor(intent.date, now), mode, inc.messageId);
+    case "undo": return reply(escapeHtml(await undoLastReminder(mem.lastReminder)), mode, inc.messageId);
+    case "help": return reply(await helpHtml(now), "text", inc.messageId);
+    case "app": return reply(appHtml(origin), "text", inc.messageId);
+    case "clear": {
+      await forgetMemory();
+      const keyboard = { inline_keyboard: [[{ text: "🧹 Tak, wyczyść", callback_data: `clear:${inc.messageId}` }, CONFIRM_NO]] };
+      return answer("🧹 Wyczyścić czat? Zostanie poranny brief i przypięty research.", "text", inc.messageId, undefined, keyboard);
+    }
+    case "setting": {
+      const v = validateSetting(intent.key, wordSettingValue(intent.key, intent.value));
+      if (!v.ok) return reply(escapeHtml(`Nie mogę tego ustawić: ${v.error}.`), mode, inc.messageId);
+      const keyboard = { inline_keyboard: [[{ text: "✅ Tak", callback_data: `set:${intent.key}:${v.value}` }, CONFIRM_NO]] };
+      return reply(settingConfirmMessage(intent.key, v.value), "text", inc.messageId, undefined, keyboard);
+    }
     case "web": {
       const w = await webResearch(intent.query, now);
       return reply(w.html, mode, inc.messageId, w.spoken);
     }
     case "chat": return reply(escapeHtml(intent.reply), mode, inc.messageId);
+  }
   }
 }
 
@@ -158,7 +224,7 @@ export async function POST(request: Request): Promise<Response> {
     tm.error = 1;
     console.error(e);
     const msg = e instanceof Error ? e.message : String(e);
-    if (inc.kind === "undo") {
+    if (inc.kind === "undo" || inc.kind === "confirm") {
       await answerCallback({ token: token(), callbackId: inc.callbackId, text: "Nie udało się cofnąć" }).catch(() => undefined);
     } else {
       await telegram(`⚠️ Coś poszło nie tak: ${escapeHtml(msg).slice(0, 300)}\nKomendy: /plan, /jutro, /brief, /research`, false, { replyTo: inc.messageId }).catch(() => undefined);

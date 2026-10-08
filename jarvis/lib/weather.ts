@@ -24,27 +24,28 @@ export function describeWeatherCode(code: number): string {
 }
 
 /** Parsuje odpowiedź /v1/forecast (daily) – wydzielone, żeby dało się testować bez sieci. */
-export function parseForecast(data: any): Weather {
+export function parseForecast(data: any, day = 0): Weather {
   const d = data?.daily;
-  if (!d?.weather_code?.length) throw new Error("Nieoczekiwana odpowiedź Open-Meteo");
+  if (!(d?.weather_code?.length > day)) throw new Error("Nieoczekiwana odpowiedź Open-Meteo");
   return {
-    description: describeWeatherCode(d.weather_code[0]),
-    tempMin: Math.round(d.temperature_2m_min[0]),
-    tempMax: Math.round(d.temperature_2m_max[0]),
-    rainChance: Math.round(d.precipitation_probability_max?.[0] ?? 0),
+    description: describeWeatherCode(d.weather_code[day]),
+    tempMin: Math.round(d.temperature_2m_min[day]),
+    tempMax: Math.round(d.temperature_2m_max[day]),
+    rainChance: Math.round(d.precipitation_probability_max?.[day] ?? 0),
   };
 }
 
-export async function fetchWeather(lat: string, lon: string): Promise<Weather> {
+/** Prognoza dzienna: day = 0 dziś, 1 jutro. */
+export async function fetchWeather(lat: string, lon: string, day = 0): Promise<Weather> {
   const url = new URL("https://api.open-meteo.com/v1/forecast");
   url.searchParams.set("latitude", lat);
   url.searchParams.set("longitude", lon);
   url.searchParams.set("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max");
   url.searchParams.set("timezone", "Europe/Warsaw");
-  url.searchParams.set("forecast_days", "1");
+  url.searchParams.set("forecast_days", String(day + 1));
   const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`Open-Meteo: HTTP ${res.status}`);
-  return parseForecast(await res.json());
+  return parseForecast(await res.json(), day);
 }
 
 /** Miasto → współrzędne (darmowe geokodowanie Open-Meteo, bez klucza). */

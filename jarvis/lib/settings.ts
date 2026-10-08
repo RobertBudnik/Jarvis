@@ -74,3 +74,16 @@ export function currentSettings(env: Record<string, string | undefined>) {
     userName: get("userName"), city: get("city"), aiPrimary: get("aiPrimary") === "groq" ? "groq" : "gemini",
   };
 }
+
+/** Wartość ustawienia ze słów (on/off, „30”, „7” → 07:00) → typ, który przyjmuje validateSetting. */
+export function wordSettingValue(key: string, value: string): unknown {
+  const v = value.trim().toLowerCase();
+  if (key === "voiceMessages" || key === "cleanup") return /^(on|1|tak|true|włącz|wlacz)/.test(v) ? true : /^(off|0|nie|false|wyłącz|wylacz)/.test(v) ? false : null;
+  if (key === "leadMinutes") return Number(v.replace(/[^\d]/g, "")) || (v.includes("0") ? 0 : NaN);
+  if (key === "briefTime" || key === "researchTime") {
+    const m = v.match(/^(\d{1,2})(?:[:.](\d{2}))?$/);
+    return m ? `${m[1].padStart(2, "0")}:${m[2] ?? "00"}` : v;
+  }
+  if (key === "voice") return value.trim().charAt(0).toUpperCase() + value.trim().slice(1).toLowerCase();
+  return v;
+}
