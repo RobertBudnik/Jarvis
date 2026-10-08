@@ -6,7 +6,7 @@ import { fetchEvents } from "../lib/calendar.js";
 import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { mapTopics, pickTopics, topicsPrompt } from "../lib/gemini.js";
-import { briefMessage, missedCallMessage, planMessage, researchMessage, webResearchMessage } from "../lib/messages.js";
+import { briefMessage, missedCallMessage, planMessage, researchMessage, webResearchMessage, webSpoken } from "../lib/messages.js";
 import { copyMessage, deleteMessages, escapeHtml, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
 import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
@@ -155,7 +155,7 @@ export async function webResearch(query: string, now: Date) {
     const why = status === 429 ? "dzienny limit wyszukiwań się skończył – spróbuj później" : e instanceof Error ? e.message.replace(/^Groq: /, "").slice(0, 200) : String(e);
     return { html: `🔎 Nie udało się wyszukać (Groq: ${escapeHtml(why)}).`, spoken: "Nie udało się teraz wyszukać w internecie.", sources: 0, model: undefined };
   }
-  return { html: webResearchMessage(query, r.text, r.sources), spoken: r.text.replace(/•/g, "").trim() || "Nie znalazłem konkretnych informacji.", sources: r.sources.length, model: r.model };
+  return { html: webResearchMessage(query, r.text, r.sources), spoken: webSpoken(r.text), sources: r.sources.length, model: r.model };
 }
 
 /** Plan dnia z CALENDAR_ICS_URL dla dowolnej daty ("YYYY-MM-DD"). */

@@ -111,10 +111,10 @@ test("intencja web i komenda /szukaj", () => {
 });
 
 test("wiadomości: wyniki wyszukiwania, /help, przeciążenie obu", () => {
-  const m = webResearchMessage("AI <i>", "• Pierwszy & drugi\n- trzeci\n\n", [{ title: "T <b>", url: "https://x.example/?a=1&b=2" }]);
-  assert.match(m, /🔎 <b>AI &lt;i&gt;<\/b>/);
-  assert.match(m, /• Pierwszy &amp; drugi\n• trzeci/);
-  assert.match(m, /1\. <a href="https:\/\/x\.example\/\?a=1&amp;b=2">T &lt;b&gt;<\/a>/);
+  const m = webResearchMessage("AI <i>", "• Pierwszy & drugi – opis\n- trzeci punkt\n\n", [{ title: "T <b>", url: "https://www.x.example/?a=1&b=2" }]);
+  assert.match(m, /^🔎 <b>AI &lt;i&gt;<\/b>\n\n/);
+  assert.match(m, /• <b>Pierwszy &amp; drugi<\/b> – opis\n\n• trzeci punkt/);
+  assert.match(m, /🔗 <b>Źródła:<\/b> <a href="https:\/\/www\.x\.example\/\?a=1&amp;b=2">x\.example<\/a>$/);
   assert.match(webResearchMessage("x", "", []), /Brak źródeł z wyszukiwarki/);
   assert.match(helpMessage(helpConfigFromEnv({ GEMINI_API_KEY: "g" })), /❌ Groq \(zapas rozmowy i researchu, \/szukaj\)/);
   const both = helpMessage(helpConfigFromEnv({ GEMINI_API_KEY: "g", GROQ_API_KEY: "q", AI_PRIMARY: "groq" }));
@@ -129,4 +129,25 @@ test("ustawienie: główny model AI", () => {
   assert.equal(validateSetting("aiPrimary", "openai").ok, false);
   assert.equal(currentSettings({}).aiPrimary, "gemini");
   assert.equal(currentSettings({ AI_PRIMARY: "groq" }).aiPrimary, "groq");
+});
+
+test("/szukaj czytelnie: markdown, tabele, cytowania i jeden blok tekstu → krótkie punkty", async () => {
+  const { webPoints, webSpoken } = await import("../lib/messages.ts");
+  const md = "### Najważniejsze\n\n1. **Gemini 4** – Google pokazał nowy model【3†L10-L12】 ([źródło](https://x.example)).\n2. **Atak na X**: wyciekły dane 2 mln kont https://y.example/a\n\n| Firma | Co |\n|---|---|\n| Meta | Llama 5 |";
+  assert.deepEqual(webPoints(md), [
+    { head: "Gemini 4", body: "Google pokazał nowy model (źródło)." },
+    { head: "Atak na X", body: "wyciekły dane 2 mln kont" },
+  ]);
+  const blob = "Google wydał Gemini 4. Microsoft potwierdził atak na Azure. Trzecie zdanie o AI. Czwarte. Piąte zdanie tutaj. Szóste zdanie odpada.";
+  assert.equal(webPoints(blob).length, 5);
+  const long = webPoints(`• Długi – ${"słowo ".repeat(80)}`)[0];
+  assert.ok(long.body.length <= 220 && long.body.endsWith("…"));
+  assert.equal(webSpoken("• Alfa – jeden.\n• Beta – dwa."), "Alfa: jeden. Beta: dwa.");
+  assert.equal(webSpoken(""), "Nie znalazłem konkretnych informacji.");
+});
+
+test("/szukaj: źródła jako domeny, bez powtórzeń, max 4", () => {
+  const src = ["https://www.a.pl/1", "https://a.pl/2", "https://b.com/x", "https://c.org", "https://d.net", "https://e.io", "zły adres"].map((url) => ({ title: "t", url }));
+  const m = webResearchMessage("q", "• a – b\n• c – d", src);
+  assert.deepEqual([...m.matchAll(/>([^<]+)<\/a>/g)].map((x) => x[1]), ["a.pl", "b.com", "c.org", "d.net"]);
 });

@@ -119,8 +119,10 @@ export function extractSources(message: any, max = 5): WebSource[] {
 
 export function webSearchSystem(today: string): string {
   return `Jesteś Jarvis – asystent Roberta (student informatyki, Poznań). Dziś jest ${today}.
-Wyszukaj w internecie aktualne informacje na zadany temat i odpowiedz PO POLSKU w 3–5 krótkich punktach (każdy w nowej linii, zaczynając od „• ”).
-Konkretnie: co się wydarzyło, kiedy, kto. Bez wstępu, bez podsumowania, bez markdownu, bez linków w treści (źródła dołączę sam).
+Wyszukaj w internecie aktualne informacje na zadany temat i odpowiedz PO POLSKU w 3–5 krótkich punktach.
+FORMAT (ściśle): każdy punkt w osobnej linii, dokładnie tak:
+• Krótki nagłówek (2–5 słów) – jedno zdanie konkretu (do 25 słów: co, kto, kiedy).
+Bez wstępu i podsumowania. Bez markdownu, gwiazdek, tabel, nagłówków, cytowań w nawiasach i linków (źródła dołączę sam).
 Jeśli nie znalazłeś wiarygodnych informacji – napisz to wprost w jednym punkcie.`;
 }
 
