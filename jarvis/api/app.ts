@@ -20,7 +20,7 @@ import { helpConfigFromEnv, htmlToText } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
 import { gatherBrief } from "../lib/gather.js";
-import { analyzeMessage, briefParts, clearChat, loadSettings, planFor, researchParts, saveReminder, storeSettings, telegram, undoReminder } from "./_jarvis.js";
+import { analyzeMessage, webResearch, briefParts, clearChat, loadSettings, planFor, researchParts, saveReminder, storeSettings, telegram, undoReminder } from "./_jarvis.js";
 import { currentSettings, SETTINGS, validateSetting, VOICES } from "../lib/settings.js";
 import { fetchWeather, geocodeCity } from "../lib/weather.js";
 import { createLiveToken, listModels, liveSetup, liveSystemPrompt, LIVE_WS, pickLiveModel } from "../lib/live.js";
@@ -84,9 +84,10 @@ async function talk(body: any, now: Date, tm: Record<string, string | number>) {
     case "plan": out = { text: htmlToText(await planFor(intent.date)) }; break;
     case "brief": { const b = await briefParts(now); out = { text: htmlToText(b.html), spoken: b.spoken }; break; }
     case "research": out = { text: htmlToText((await researchParts(now, warsawDate(now))).html) }; break;
+    case "web": { const w = await webResearch(intent.query, now); out = { text: htmlToText(w.html), spoken: w.spoken }; break; }
   }
   const voice = audio || body.voice === true ? await speak(out.spoken ?? cleanForSpeech(out.text)) : null;
-  return reply(200, { heard: analysis.heard, intent: intent.intent, text: out.text, undo: out.undo ?? null, audio: voice });
+  return reply(200, { heard: analysis.heard, intent: intent.intent, text: out.text, undo: out.undo ?? null, audio: voice, via: analysis.via ?? null });
 }
 
 // ---------- rozmowa na żywo (Gemini Live) ----------

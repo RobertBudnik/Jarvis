@@ -64,6 +64,8 @@ export interface HelpConfig {
   briefTime: string; researchDay: number; researchTime: string; leadMinutes: number;
   /** „Jarvis dzwoni” (program na Macu): wyłączone / online / offline + ile minut temu był ping. */
   calls?: { state: "off" | "online" | "offline"; minutesAgo: number | null };
+  /** Groq (zapas albo główny model AI). */
+  groq?: boolean; aiPrimary?: "gemini" | "groq";
 }
 
 const DAYS_ACC = ["", "poniedziałki", "wtorki", "środy", "czwartki", "piątki", "soboty", "niedziele"];
@@ -83,6 +85,7 @@ export function helpMessage(c: HelpConfig): string {
     "/plan (/dziś) – plan na dziś · /jutro – plan na jutro",
     "/brief – brief teraz · /research (/tematy) – tematy tygodnia · /help (/pomoc) – ta pomoc",
     "/clear (/wyczyść) – czyści czat, zostaje poranny brief i przypięty research",
+    "/szukaj temat – szybki research z internetu (3–5 punktów + źródła)",
     "/app – logowanie do aplikacji Jarvisa na telefonie",
     "Wpisz „/”, a Telegram pokaże menu komend.",
     "",
@@ -96,7 +99,8 @@ export function helpMessage(c: HelpConfig): string {
     `${ok(c.voice)} Głosówki${c.voice ? ` (głos: ${esc(c.voiceName)})` : ""}`,
     `${ok(c.calendarRead)} Kalendarz w briefie · ${ok(c.remindersRead)} przypomnienia`,
     `${ok(c.calendarWrite)} Zapis przypomnień do kalendarza`,
-    `${ok(c.gemini)} Gemini (rozmowa, research, głos)`,
+    `${ok(c.gemini)} Gemini (rozmowa, research, głos)${c.aiPrimary === "groq" ? " – zapas" : c.groq ? " – główny" : ""}`,
+    `${ok(!!c.groq)} Groq (${c.aiPrimary === "groq" ? "główny model rozmowy" : "zapas rozmowy i researchu"}, /szukaj)`,
     `${ok(c.cleanup)} Poranne czyszczenie czatu`,
     ...(c.calls && c.calls.state !== "off" ? [callsStatusLine(c.calls)] : []),
   ].join("\n");
@@ -128,18 +132,20 @@ export function helpConfigFromEnv(e: Record<string, string | undefined>): HelpCo
     researchDay: Number(e.RESEARCH_DAY || 1),
     researchTime: e.RESEARCH_TIME || "08:00",
     leadMinutes: Number(e.REMINDER_LEAD_MINUTES || 15),
+    groq: !!e.GROQ_API_KEY?.trim(),
+    aiPrimary: e.AI_PRIMARY === "groq" ? "groq" : "gemini",
   };
 }
 
 export function unknownCommandMessage(raw: string): string {
-  return `❓ Nie znam komendy /${esc(raw.slice(0, 40))}.\nDostępne: /plan, /jutro, /brief, /research, /clear, /help`;
+  return `❓ Nie znam komendy /${esc(raw.slice(0, 40))}.\nDostępne: /plan, /jutro, /brief, /research, /szukaj, /clear, /help`;
 }
 
 /** Odpowiedź, gdy Gemini zawiedzie. 503/429 (przeciążenie, limit) → ludzki komunikat zamiast surowego błędu. */
-export function geminiErrorMessage(e: unknown): string {
+export function geminiErrorMessage(e: unknown, alsoGroq = false): string {
   const status = (e as { status?: number } | null)?.status;
   const commands = "Komendy działają zawsze: /plan, /jutro, /brief, /research";
-  if (status === 503 || status === 429) return `😵 Gemini jest teraz przeciążony – spróbuj za chwilę.\n${commands}`;
+  if (status === 503 || status === 429) return `😵 ${alsoGroq ? "Gemini i Groq są teraz przeciążone" : "Gemini jest teraz przeciążony"} – spróbuj za chwilę.\n${commands}`;
   const detail = e instanceof Error ? e.message : String(e);
   return `⚠️ Nie udało mi się teraz zrozumieć wiadomości (Gemini: ${esc(detail).slice(0, 200)}).\n${commands}`;
 }
@@ -162,4 +168,21 @@ export function appLoginMessage(link: string, code: string): string {
     `Albo wpisz w aplikacji kod: <code>${esc(code)}</code>`,
     "<i>Link i kod są ważne ok. 10 minut.</i>",
   ].join("\n");
+}
+
+/** Dopisek pod odpowiedzią, gdy odpowiedział Groq (tylko w tekście – głos go nie czyta). */
+export const GROQ_TAG = "\n\n<i>⚡ Groq</i>";
+
+/** Research z internetu na żądanie: punkty od modelu + źródła wyłącznie z wyników wyszukiwarki. */
+export function webResearchMessage(query: string, text: string, sources: { title: string; url: string }[]): string {
+  const points = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6).map((l) => esc(l.startsWith("•") ? l : `• ${l.replace(/^[-*]\s*/, "")}`));
+  const lines = [`🔎 <b>${esc(query.slice(0, 120))}</b>`, "", ...(points.length ? points : ["• Nie znalazłem konkretnych informacji."])];
+  lines.push("", sources.length
+    ? ["<b>Źródła:</b>", ...sources.map((src, i) => `${i + 1}. <a href="${esc(src.url)}">${esc(src.title)}</a>`)].join("\n")
+    : "<i>Brak źródeł z wyszukiwarki – traktuj to ostrożnie.</i>");
+  return lines.join("\n");
+}
+
+export function webUsageMessage(): string {
+  return "🔎 Napisz, czego szukać, np. <code>/szukaj nowości w Gemini</code>.";
 }

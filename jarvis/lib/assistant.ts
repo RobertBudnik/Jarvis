@@ -3,7 +3,7 @@
 
 // ---------- update z Telegrama ----------
 
-export type Command = "plan" | "jutro" | "brief" | "research" | "help" | "app" | "clear" | "unknown";
+export type Command = "plan" | "jutro" | "brief" | "research" | "szukaj" | "help" | "app" | "clear" | "unknown";
 
 /** Komendy w menu Telegrama (po wpisaniu „/”). Nazwy tylko a–z, 0–9, _ – wymóg Telegrama. */
 export const MENU_COMMANDS: { command: string; description: string }[] = [
@@ -11,6 +11,7 @@ export const MENU_COMMANDS: { command: string; description: string }[] = [
   { command: "jutro", description: "Plan na jutro" },
   { command: "brief", description: "Brief teraz: pogoda + plan dnia" },
   { command: "research", description: "Tematy tygodnia z AI i cyberbezpieczeństwa (też /tematy)" },
+  { command: "szukaj", description: "Szukaj w internecie: /szukaj temat (Groq)" },
   { command: "clear", description: "Wyczyść czat – zostaje poranny brief i przypięty research" },
   { command: "app", description: "Zaloguj się do aplikacji Jarvisa na telefonie" },
   { command: "help", description: "Pomoc, harmonogram i status (też /pomoc)" },
@@ -21,6 +22,7 @@ const ALIASES: Record<string, Command> = {
   jutro: "jutro",
   brief: "brief",
   research: "research", tematy: "research",
+  szukaj: "szukaj", wyszukaj: "szukaj", web: "szukaj",
   help: "help", start: "help", pomoc: "help",
   app: "app", aplikacja: "app", zaloguj: "app",
   clear: "clear", wyczysc: "clear", czysc: "clear",
@@ -87,6 +89,7 @@ export type Intent =
   | { intent: "plan"; date: string }
   | { intent: "brief" }
   | { intent: "research" }
+  | { intent: "web"; query: string }
   | { intent: "chat"; reply: string };
 
 // Wszystkie pola wymagane (puste "" gdy nie dotyczą) – inaczej model w trybie bez „myślenia” potrafi pominąć
@@ -95,10 +98,10 @@ export const INTENT_SCHEMA = {
   type: "OBJECT",
   properties: {
     heard: { type: "STRING", description: "dla głosówki: dokładna transkrypcja po polsku; dla tekstu: \"\"" },
-    intent: { type: "STRING", enum: ["reminder", "ask_time", "plan", "brief", "research", "chat"] },
+    intent: { type: "STRING", enum: ["reminder", "ask_time", "plan", "brief", "research", "web", "chat"] },
     date: { type: "STRING", description: "YYYY-MM-DD (czas polski) albo \"\"" },
     time: { type: "STRING", description: "HH:MM 24h albo \"\"" },
-    text: { type: "STRING", description: "treść przypomnienia bez daty i godziny albo \"\"" },
+    text: { type: "STRING", description: "treść przypomnienia bez daty i godziny; dla web: temat wyszukiwania; albo \"\"" },
     reply: { type: "STRING", description: "odpowiedź/pytanie do Roberta po polsku albo \"\"" },
   },
   required: ["heard", "intent", "date", "time", "text", "reply"],
@@ -119,7 +122,9 @@ Zwróć JSON ze WSZYSTKIMI polami (puste "" gdy nie dotyczą):
   • "plan" – pyta, co ma w kalendarzu danego dnia → date.
   • "brief" – chce porannego briefu (pogoda + plan dnia) teraz.
   • "research" – chce tematów tygodnia z AI i cyberbezpieczeństwa.
-  • "chat" – wszystko inne → odpowiedz w reply (max ok. 600 znaków, bez markdownu). Nie wymyślaj faktów; nie masz internetu, maili ani kalendarza.
+  • "web" – chce sprawdzić coś w internecie albo aktualne informacje („sprawdź / wyszukaj / co nowego o …”, „jaki jest kurs…”, wydarzenia z ostatnich dni)
+    → w text krótki temat wyszukiwania po polsku (np. „nowości w Gemini”, „atak ransomware na szpital”).
+  • "chat" – wszystko inne → odpowiedz w reply (max ok. 600 znaków, bez markdownu). Nie wymyślaj faktów ani aktualnych wydarzeń (od tego jest "web"); nie masz maili ani kalendarza.
 
 GODZINY (mowa potoczna, zawsze 24h):
 „o dziesiątej”, „na dziesiątą” = 10:00 · „o piętnastej” = 15:00 · „o piątej po południu”, „o piątej wieczorem” = 17:00 · „o ósmej rano” = 08:00
@@ -140,6 +145,7 @@ PRZYKŁADY (dziś ${o.weekday} ${o.today}):
 „za 20 minut przypomnij żebym wyjął pranie” → reminder, date/time = teraz + 20 min, text „Wyjąć pranie”
 „przypomnij mi jutro rano o bieganiu” → ask_time, reply „O której rano mam przypomnieć o bieganiu jutro?”
 „co mam w piątek” → plan, date = najbliższy piątek
+„sprawdź co nowego w sprawie Llama 5” → web, text „Llama 5 – nowości”
 ${o.hint ? `\nUWAGA: to druga, dokładniejsza analiza tej samej wiadomości – poprzednia była niepełna (${o.hint}). Przeanalizuj ją jeszcze raz starannie i uzupełnij wszystko, co da się z niej wywnioskować.\n` : ""}${o.context ? `\nRobert odpowiada na tę wcześniejszą wiadomość (to jedyny kontekst rozmowy):\n"""${o.context.slice(0, 1500)}"""\n` : ""}
 ${o.text !== null ? `Wiadomość Roberta:\n"""${o.text.slice(0, 3000)}"""` : "Wiadomość Roberta jest w załączonym nagraniu głosowym – najpierw ją dokładnie przepisz do „heard”."}`;
 }
@@ -182,13 +188,17 @@ export function parseIntent(raw: string): Intent {
       return { intent: "brief" };
     case "research":
       return { intent: "research" };
+    case "web": {
+      const query = String(p.text ?? "").trim().slice(0, 300);
+      return query ? { intent: "web", query } : { intent: "chat", reply: "Czego mam poszukać w internecie?" };
+    }
     default:
       return { intent: "chat", reply: reply || "Nie zrozumiałem – możesz napisać to inaczej?" };
   }
 }
 
 /** Wynik analizy: intencja + co model usłyszał + czy odpowiedź była niepełna (→ druga, dokładniejsza analiza). */
-export interface Analysis { intent: Intent; heard: string; incomplete: string | null }
+export interface Analysis { intent: Intent; heard: string; incomplete: string | null; via?: "gemini" | "groq" }
 
 export function analyzeIntent(raw: string, voice = false): Analysis {
   let p: any = null;
@@ -202,7 +212,8 @@ export function analyzeIntent(raw: string, voice = false): Analysis {
   else if (p.intent === "reminder" && intent.intent !== "reminder") incomplete = "przypomnienie z niepoprawną datą lub godziną";
   else if (p.intent === "plan" && intent.intent !== "plan") incomplete = "plan bez poprawnej daty";
   else if ((p.intent === "chat" || p.intent === "ask_time") && !String(p.reply ?? "").trim()) incomplete = "pusta odpowiedź (reply)";
-  else if (!["reminder", "ask_time", "plan", "brief", "research", "chat"].includes(p.intent)) incomplete = "nieznana intencja";
+  else if (p.intent === "web" && !String(p.text ?? "").trim()) incomplete = "wyszukiwanie bez tematu (text)";
+  else if (!["reminder", "ask_time", "plan", "brief", "research", "web", "chat"].includes(p.intent)) incomplete = "nieznana intencja";
   return { intent, heard, incomplete };
 }
 

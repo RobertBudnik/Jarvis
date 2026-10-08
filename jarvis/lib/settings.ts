@@ -3,7 +3,7 @@
 
 export const VOICES = ["Charon", "Kore", "Puck", "Zephyr", "Fenrir", "Leda", "Orus", "Aoede"] as const;
 
-type Kind = "time" | "timeOrEmpty" | "day" | "minutes" | "bool" | "voice" | "text" | "coord";
+type Kind = "time" | "timeOrEmpty" | "day" | "minutes" | "bool" | "voice" | "text" | "coord" | "provider";
 
 /** Klucz ustawienia → zmienna środowiskowa, typ i domyślna wartość (gdy zmiennej też brak). */
 export const SETTINGS: Record<string, { env: string; kind: Kind; fallback: string; max?: number }> = {
@@ -20,6 +20,7 @@ export const SETTINGS: Record<string, { env: string; kind: Kind; fallback: strin
   city: { env: "WEATHER_CITY", kind: "text", fallback: "Poznań", max: 60 },
   lat: { env: "WEATHER_LAT", kind: "coord", fallback: "52.4064" },
   lon: { env: "WEATHER_LON", kind: "coord", fallback: "16.9252" },
+  aiPrimary: { env: "AI_PRIMARY", kind: "provider", fallback: "gemini" },
 };
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -36,6 +37,7 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case "minutes": return Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 120 ? { ok: true, value: String(Number(v)) } : { ok: false, error: "minuty 0–120" };
     case "bool": return typeof v === "boolean" ? { ok: true, value: v ? "1" : "0" } : { ok: false, error: "tak/nie" };
     case "voice": return (VOICES as readonly string[]).includes(String(v)) ? { ok: true, value: String(v) } : { ok: false, error: "nieznany głos" };
+    case "provider": return v === "gemini" || v === "groq" ? { ok: true, value: v } : { ok: false, error: "Gemini albo Groq" };
     case "coord": return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 180 ? { ok: true, value: v.toFixed(4) } : { ok: false, error: "zła współrzędna" };
     case "text": {
       if (typeof v !== "string") return { ok: false, error: "tekst" };
@@ -69,6 +71,6 @@ export function currentSettings(env: Record<string, string | undefined>) {
     voice: get("voice"), style: get("style"), voiceMessages: get("voiceMessages") !== "0",
     briefTime: get("briefTime"), researchDay: Number(get("researchDay")), researchTime: get("researchTime"),
     leadMinutes: Number(get("leadMinutes")), allDayTime: get("allDayTime"), cleanup: get("cleanup") !== "0",
-    userName: get("userName"), city: get("city"),
+    userName: get("userName"), city: get("city"), aiPrimary: get("aiPrimary") === "groq" ? "groq" : "gemini",
   };
 }

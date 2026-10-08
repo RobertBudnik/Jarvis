@@ -149,6 +149,7 @@ function fillSettings(s) {
   $("s-cleanup").checked = s.cleanup;
   $("s-userName").value = s.userName;
   $("s-city").value = s.city;
+  $("s-aiPrimary").value = s.aiPrimary;
 }
 
 async function save(changes) {
@@ -217,6 +218,7 @@ async function renderStatus() {
     ["Kalendarz w briefie", c.calendarRead],
     ["Zapis przypomnień do kalendarza", c.calendarWrite],
     ["Gemini (rozmowa, research, głos)", c.gemini],
+    [`Groq (${(settings?.aiPrimary ?? c.aiPrimary) === "groq" ? "główny model" : "zapas"}, /szukaj)`, c.groq],
     ["Poranne czyszczenie czatu", c.cleanup],
   ];
   const live = liveInfo || await api("GET", { a: "live", check: "1" }).catch(() => ({ available: false }));
@@ -233,6 +235,7 @@ function addBubble(who, text, extra = {}) {
   const b = el("div", `bubble ${who}`);
   if (extra.heard) b.append(el("span", "heard", `Usłyszałem: „${extra.heard}”`));
   b.append(document.createTextNode(text));
+  if (extra.via === "groq") b.append(el("small", "via", " ⚡ Groq"));
   if (extra.audio || extra.undo) {
     const tools = el("div", "tools");
     if (extra.audio) {
@@ -267,7 +270,7 @@ async function send(payload, pending) {
     pending?.remove();
     if (payload.audio) addBubble("me", d.heard || "(nagranie)");
     const audio = d.audio ? audioFrom(d.audio) : null;
-    addBubble("jarvis", d.text, { audio, undo: d.undo });
+    addBubble("jarvis", d.text, { audio, undo: d.undo, via: d.via });
     lastJarvis = d.text;
     if (audio) audio.play().catch(() => status("Dotknij „Odtwórz”, by usłyszeć odpowiedź"));
     status("Dotknij kuli, by rozmawiać · przytrzymaj, by nagrać");
