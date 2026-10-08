@@ -6,7 +6,7 @@ import { heardMessage } from "../lib/messages.ts";
 const j = (o: object) => JSON.stringify({ heard: "", intent: "chat", date: "", time: "", text: "", reply: "", ...o });
 
 test("schemat: wszystkie pola wymagane, najpierw heard", () => {
-  assert.deepEqual(INTENT_SCHEMA.required, ["heard", "intent", "date", "time", "text", "reply"]);
+  assert.deepEqual(INTENT_SCHEMA.required, ["heard", "intent", "date", "time", "text", "reply", "setting", "value"]);
   assert.equal(INTENT_SCHEMA.propertyOrdering[0], "heard");
 });
 

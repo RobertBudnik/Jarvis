@@ -45,6 +45,9 @@ export type Incoming =
   | { kind: "voice"; updateId: number; messageId: number; fileId: string; duration: number; context: string | null }
   | { kind: "command"; updateId: number; messageId: number; command: Command; raw: string; args: string }
   | { kind: "undo"; updateId: number; callbackId: string; messageId: number; eventId: string; start: Date | null }
+  | { kind: "confirm"; updateId: number; callbackId: string; messageId: number; action: "set"; key: string; value: string }
+  | { kind: "confirm"; updateId: number; callbackId: string; messageId: number; action: "clear"; fromId: number }
+  | { kind: "confirm"; updateId: number; callbackId: string; messageId: number; action: "cancel" }
   | { kind: "ignore"; reason: string };
 
 /** Normalizuje update i odrzuca wszystko, co nie pochodzi z czatu Roberta. */
@@ -55,8 +58,16 @@ export function readUpdate(u: any, allowedChatId: string): Incoming {
   if (u.callback_query) {
     const cq = u.callback_query;
     if (String(cq.message?.chat?.id) !== allowedChatId) return { kind: "ignore", reason: "obcy czat" };
+    const data = String(cq.data ?? "");
+    const base = { updateId, callbackId: String(cq.id), messageId: Number(cq.message?.message_id) };
+    // Potwierdzenia z rozmowy: „set:<ustawienie>:<wartość>”, „clear:<od której wiadomości>”, „no”.
+    const set = data.match(/^set:([a-zA-Z]{2,20}):([^\s]{1,40})$/);
+    if (set) return { kind: "confirm", ...base, action: "set", key: set[1], value: set[2] };
+    const clear = data.match(/^clear:(\d{1,12})$/);
+    if (clear) return { kind: "confirm", ...base, action: "clear", fromId: Number(clear[1]) };
+    if (data === "no") return { kind: "confirm", ...base, action: "cancel" };
     // "undo:<id>" albo "undo:<id>:<start w sekundach>" (start potrzebny Apps Scriptowi do znalezienia wydarzenia).
-    const m = String(cq.data ?? "").match(/^undo:([a-v0-9]{5,60})(?::(\d{9,11}))?$/);
+    const m = data.match(/^undo:([a-v0-9]{5,60})(?::(\d{9,11}))?$/);
     if (!m) return { kind: "ignore", reason: "nieznany przycisk" };
     return { kind: "undo", updateId, callbackId: String(cq.id), messageId: Number(cq.message?.message_id), eventId: m[1], start: m[2] ? new Date(Number(m[2]) * 1000) : null };
   }
@@ -90,7 +101,18 @@ export type Intent =
   | { intent: "brief" }
   | { intent: "research" }
   | { intent: "web"; query: string }
+  | { intent: "weather"; date: string }
+  | { intent: "undo" }
+  | { intent: "clear" }
+  | { intent: "help" }
+  | { intent: "app" }
+  | { intent: "setting"; key: WordSetting; value: string }
   | { intent: "chat"; reply: string };
+
+/** Ustawienia, które Robert może zmienić słowami (zawsze z potwierdzeniem przyciskiem). */
+export const WORD_SETTINGS = ["briefTime", "researchTime", "leadMinutes", "voiceMessages", "cleanup", "voice", "aiPrimary"] as const;
+export type WordSetting = typeof WORD_SETTINGS[number];
+const INTENTS = ["reminder", "ask_time", "plan", "brief", "research", "web", "weather", "undo", "clear", "help", "app", "setting", "chat"];
 
 // Wszystkie pola wymagane (puste "" gdy nie dotyczą) – inaczej model w trybie bez „myślenia” potrafi pominąć
 // np. treść przypomnienia. Kolejność: najpierw „heard” (co usłyszał/przeczytał), potem decyzja.
@@ -98,17 +120,19 @@ export const INTENT_SCHEMA = {
   type: "OBJECT",
   properties: {
     heard: { type: "STRING", description: "dla głosówki: dokładna transkrypcja po polsku; dla tekstu: \"\"" },
-    intent: { type: "STRING", enum: ["reminder", "ask_time", "plan", "brief", "research", "web", "chat"] },
+    intent: { type: "STRING", enum: INTENTS },
     date: { type: "STRING", description: "YYYY-MM-DD (czas polski) albo \"\"" },
     time: { type: "STRING", description: "HH:MM 24h albo \"\"" },
     text: { type: "STRING", description: "treść przypomnienia bez daty i godziny; dla web: temat wyszukiwania; albo \"\"" },
     reply: { type: "STRING", description: "odpowiedź/pytanie do Roberta po polsku albo \"\"" },
+    setting: { type: "STRING", description: `dla setting: jedno z ${WORD_SETTINGS.join(", ")}; inaczej ""` },
+    value: { type: "STRING", description: "dla setting: nowa wartość (HH:MM, liczba minut, on/off, nazwa głosu, gemini/groq), inaczej \"\"" },
   },
-  required: ["heard", "intent", "date", "time", "text", "reply"],
-  propertyOrdering: ["heard", "intent", "date", "time", "text", "reply"],
+  required: ["heard", "intent", "date", "time", "text", "reply", "setting", "value"],
+  propertyOrdering: ["heard", "intent", "date", "time", "text", "reply", "setting", "value"],
 };
 
-export function intentPrompt(o: { nowLabel: string; today: string; weekday: string; context: string | null; text: string | null; hint?: string }): string {
+export function intentPrompt(o: { nowLabel: string; today: string; weekday: string; context: string | null; text: string | null; hint?: string; history?: string }): string {
   return `Jesteś Jarvis – osobisty asystent Roberta (student informatyki, Poznań). Mówisz po polsku, krótko, uprzejmie, z lekką kamerdynerską ironią.
 Teraz jest ${o.nowLabel} (strefa Europe/Warsaw), dziś ${o.weekday} ${o.today}.
 Robert mówi i pisze potocznie, czasem z literówkami albo bez polskich znaków – rozumiej sens, nie trzymaj się słów.
@@ -118,13 +142,23 @@ Zwróć JSON ze WSZYSTKIMI polami (puste "" gdy nie dotyczą):
 - intent – jedno z:
   • "reminder" – chce przypomnienia/wydarzenia w kalendarzu i podał dzień (albo „dziś”) i konkretną godzinę → wypełnij date, time, text.
   • "ask_time" – chce przypomnienia, ale brakuje konkretnej godziny (np. „jutro rano”, „w piątek wieczorem”, samo „jutro”) → w reply dopytaj,
-    powtarzając treść i dzień, np. „O której rano mam przypomnieć o kolokwium w piątek 2.10?” (nie pamiętasz rozmowy – Robert odpowie na to pytanie).
+    powtarzając treść i dzień, np. „O której rano mam przypomnieć o kolokwium w piątek 2.10?” (odpowiedź Roberta zobaczysz w historii rozmowy).
   • "plan" – pyta, co ma w kalendarzu danego dnia → date.
   • "brief" – chce porannego briefu (pogoda + plan dnia) teraz.
   • "research" – chce tematów tygodnia z AI i cyberbezpieczeństwa.
   • "web" – chce sprawdzić coś w internecie albo aktualne informacje („sprawdź / wyszukaj / co nowego o …”, „jaki jest kurs…”, wydarzenia z ostatnich dni)
     → w text krótki temat wyszukiwania po polsku (np. „nowości w Gemini”, „atak ransomware na szpital”).
-  • "chat" – wszystko inne → odpowiedz w reply (max ok. 600 znaków, bez markdownu). Nie wymyślaj faktów ani aktualnych wydarzeń (od tego jest "web"); nie masz maili ani kalendarza.
+  • "weather" – pyta o pogodę („jaka pogoda?”, „będzie padać jutro?”) → date = dziś albo jutro.
+  • "undo" – chce cofnąć/usunąć przypomnienie, które przed chwilą zapisałeś („cofnij to”, „jednak nie”, „usuń to przypomnienie”).
+  • "clear" – chce wyczyścić czat („wyczyść czat”, „posprzątaj wiadomości”).
+  • "help" – pyta, co umiesz / jak cię używać.
+  • "app" – chce zalogować się do aplikacji Jarvisa / dostać link do aplikacji.
+  • "setting" – chce zmienić ustawienie → setting + value:
+    briefTime (godzina porannego briefu, value HH:MM) · researchTime (godzina researchu, HH:MM) · leadMinutes (ile minut przed wydarzeniem
+    przypominać, liczba 0–120) · voiceMessages (głosówki, on/off) · cleanup (poranne czyszczenie czatu, on/off) ·
+    voice (głos: Charon, Kore, Puck, Zephyr, Fenrir, Leda, Orus, Aoede) · aiPrimary (główny model: gemini/groq).
+  • "chat" – wszystko inne → odpowiedz w reply (max ok. 600 znaków, bez markdownu), naturalnie, jak w rozmowie.
+    Nie wymyślaj faktów ani aktualnych wydarzeń (od tego jest "web"); nie masz maili.
 
 GODZINY (mowa potoczna, zawsze 24h):
 „o dziesiątej”, „na dziesiątą” = 10:00 · „o piętnastej” = 15:00 · „o piątej po południu”, „o piątej wieczorem” = 17:00 · „o ósmej rano” = 08:00
@@ -146,7 +180,10 @@ PRZYKŁADY (dziś ${o.weekday} ${o.today}):
 „przypomnij mi jutro rano o bieganiu” → ask_time, reply „O której rano mam przypomnieć o bieganiu jutro?”
 „co mam w piątek” → plan, date = najbliższy piątek
 „sprawdź co nowego w sprawie Llama 5” → web, text „Llama 5 – nowości”
-${o.hint ? `\nUWAGA: to druga, dokładniejsza analiza tej samej wiadomości – poprzednia była niepełna (${o.hint}). Przeanalizuj ją jeszcze raz starannie i uzupełnij wszystko, co da się z niej wywnioskować.\n` : ""}${o.context ? `\nRobert odpowiada na tę wcześniejszą wiadomość (to jedyny kontekst rozmowy):\n"""${o.context.slice(0, 1500)}"""\n` : ""}
+„będzie jutro padać?” → weather, date = jutro · „ustaw brief na siódmą” → setting, setting briefTime, value 07:00 · „wyłącz głosówki” → setting voiceMessages, value off
+Z HISTORIĄ: Jarvis zapytał „O której mam przypomnieć o bieganiu jutro?”, Robert: „o 18” → reminder, date = jutro, time 18:00, text „Bieganie”.
+Jarvis pokazał plan na dziś, Robert: „a jutro?” → plan, date = jutro.
+${o.history ? `\nOSTATNIE WIADOMOŚCI (rozmowa trwa – „to”, „a jutro?”, „o 18” odnoś do nich; starsze niż wiadomość Roberta):\n${o.history}\n` : ""}${o.hint ? `\nUWAGA: to druga, dokładniejsza analiza tej samej wiadomości – poprzednia była niepełna (${o.hint}). Przeanalizuj ją jeszcze raz starannie i uzupełnij wszystko, co da się z niej wywnioskować.\n` : ""}${o.context ? `\nRobert odpowiada na tę wcześniejszą wiadomość (to jedyny kontekst rozmowy):\n"""${o.context.slice(0, 1500)}"""\n` : ""}
 ${o.text !== null ? `Wiadomość Roberta:\n"""${o.text.slice(0, 3000)}"""` : "Wiadomość Roberta jest w załączonym nagraniu głosowym – najpierw ją dokładnie przepisz do „heard”."}`;
 }
 
@@ -188,6 +225,15 @@ export function parseIntent(raw: string): Intent {
       return { intent: "brief" };
     case "research":
       return { intent: "research" };
+    case "weather":
+      return { intent: "weather", date: realDate(String(p.date ?? "")) ? p.date : "" };
+    case "undo": case "clear": case "help": case "app":
+      return { intent: p.intent };
+    case "setting": {
+      const key = String(p.setting ?? ""), value = String(p.value ?? "").trim();
+      if (!(WORD_SETTINGS as readonly string[]).includes(key) || !value) return { intent: "chat", reply: reply || "Które ustawienie mam zmienić i na co?" };
+      return { intent: "setting", key: key as WordSetting, value: value.slice(0, 30) };
+    }
     case "web": {
       const query = String(p.text ?? "").trim().slice(0, 300);
       return query ? { intent: "web", query } : { intent: "chat", reply: "Czego mam poszukać w internecie?" };
@@ -213,7 +259,8 @@ export function analyzeIntent(raw: string, voice = false): Analysis {
   else if (p.intent === "plan" && intent.intent !== "plan") incomplete = "plan bez poprawnej daty";
   else if ((p.intent === "chat" || p.intent === "ask_time") && !String(p.reply ?? "").trim()) incomplete = "pusta odpowiedź (reply)";
   else if (p.intent === "web" && !String(p.text ?? "").trim()) incomplete = "wyszukiwanie bez tematu (text)";
-  else if (!["reminder", "ask_time", "plan", "brief", "research", "web", "chat"].includes(p.intent)) incomplete = "nieznana intencja";
+  else if (p.intent === "setting" && (!String(p.setting ?? "") || !String(p.value ?? "").trim())) incomplete = "zmiana ustawienia bez nazwy albo wartości";
+  else if (!INTENTS.includes(p.intent)) incomplete = "nieznana intencja";
   return { intent, heard, incomplete };
 }
 

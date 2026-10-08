@@ -75,9 +75,10 @@ export function helpMessage(c: HelpConfig): string {
   return [
     "🤖 <b>Jarvis – pomoc</b>",
     "",
-    "<b>Napisz albo nagraj</b>",
+    "<b>Pisz normalnie – pamiętam ostatnie wiadomości (30 min)</b>",
     "• „przypomnij mi jutro o 10 o kolokwium” → zapis w kalendarzu + przycisk ↩️ Cofnij",
     "• „co mam w piątek?” · „daj brief” · „daj tematy na posty”",
+    "• „jaka pogoda jutro?” · „cofnij to” · „wyczyść czat” · „brief o 7” · „wyłącz głosówki”",
     "• dowolne pytanie – na głos odpowiadam głosem, na tekst tekstem",
     "• kontekst: użyj <b>Odpowiedz</b> na mojej wiadomości (np. gdy pytam „o której?”)",
     "",
@@ -249,4 +250,33 @@ export function webResearchMessage(query: string, text: string, sources: { title
 
 export function webUsageMessage(): string {
   return "🔎 Napisz, czego szukać, np. <code>/szukaj nowości w Gemini</code>.";
+}
+
+// ---------- rozmowa „po ludzku”: pogoda, potwierdzenia ----------
+
+export function weatherMessage(o: { label: string; city: string; w: { description: string; tempMin: number; tempMax: number; rainChance: number } }): string {
+  const rain = o.w.rainChance >= 50 ? " – weź parasol ☂️" : "";
+  return `🌤 <b>${esc(o.label)} w mieście ${esc(o.city)}</b>\n${esc(o.w.description)}, ${o.w.tempMin}…${o.w.tempMax}°C, szansa opadów ${o.w.rainChance}%${rain}`;
+}
+
+const SETTING_LABELS: Record<string, string> = {
+  briefTime: "godzinę porannego briefu", researchTime: "godzinę researchu", leadMinutes: "wyprzedzenie przypomnień",
+  voiceMessages: "głosówki", cleanup: "poranne czyszczenie czatu", voice: "głos Jarvisa", aiPrimary: "główny model AI",
+};
+
+/** Ludzki opis wartości ustawienia („włączone”, „30 min”, „Groq”…). */
+export function settingValueLabel(key: string, value: string): string {
+  if (key === "voiceMessages" || key === "cleanup") return value === "1" ? "włączone" : "wyłączone";
+  if (key === "leadMinutes") return value === "0" ? "o czasie" : `${value} min wcześniej`;
+  if (key === "aiPrimary") return value === "groq" ? "Groq" : "Gemini";
+  return value;
+}
+
+export function settingConfirmMessage(key: string, value: string): string {
+  return `⚙️ Zmienić ${esc(SETTING_LABELS[key] ?? key)} na <b>${esc(settingValueLabel(key, value))}</b>?`;
+}
+
+export function settingDoneMessage(key: string, value: string): string {
+  const label = SETTING_LABELS[key] ?? key;
+  return `✅ Zmienione: ${esc(label.charAt(0).toUpperCase() + label.slice(1))} – ${esc(settingValueLabel(key, value))}.`;
 }

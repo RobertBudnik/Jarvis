@@ -20,7 +20,7 @@ import { helpConfigFromEnv, htmlToText } from "../lib/messages.js";
 import { cleanForSpeech } from "../lib/spoken.js";
 import { synthesize } from "../lib/tts.js";
 import { gatherBrief } from "../lib/gather.js";
-import { analyzeMessage, webResearch, briefParts, clearChat, loadSettings, planFor, researchParts, saveReminder, storeSettings, telegram, undoReminder } from "./_jarvis.js";
+import { analyzeMessage, loadMemory, remember, undoLastReminder, weatherFor, webResearch, briefParts, clearChat, loadSettings, planFor, researchParts, saveReminder, storeSettings, telegram, undoReminder } from "./_jarvis.js";
 import { currentSettings, SETTINGS, validateSetting, VOICES } from "../lib/settings.js";
 import { fetchWeather, geocodeCity } from "../lib/weather.js";
 import { createLiveToken, listModels, liveSetup, liveSystemPrompt, LIVE_WS, pickLiveModel } from "../lib/live.js";
@@ -65,9 +65,11 @@ async function talk(body: any, now: Date, tm: Record<string, string | number>) {
   if (audio && audio.base64.length > MAX_AUDIO_BASE64) return reply(413, { error: "Nagranie jest za długie – spróbuj krócej." });
   const context = typeof body.context === "string" && body.context.trim() ? body.context.slice(0, 1500) : null;
 
-  const analysis = await analyzeMessage({ text: audio ? null : text, audio, context, now, tm });
+  const mem = await loadMemory(now);
+  const analysis = await analyzeMessage({ text: audio ? null : text, audio, context, now, tm, memory: mem.memory });
   const intent = analysis.intent;
   let out: { text: string; spoken?: string; undo?: string } = { text: "" };
+  let extra: Record<string, unknown> = {};
   switch (intent.intent) {
     case "reminder": {
       const saved = await saveReminder({ key: now.getTime(), date: intent.date, time: intent.time, text: intent.text, now });
@@ -78,6 +80,7 @@ async function talk(body: any, now: Date, tm: Record<string, string | number>) {
         spoken: `Zapisane. ${saved.dateLabel}, o ${intent.time.replace(/^0/, "")}: ${intent.text}.`,
         undo: saved.undo,
       };
+      extra = { lastReminder: { undo: saved.undo, text: intent.text, at: now.getTime() } };
       break;
     }
     case "ask_time": case "chat": out = { text: intent.reply }; break;
@@ -85,7 +88,14 @@ async function talk(body: any, now: Date, tm: Record<string, string | number>) {
     case "brief": { const b = await briefParts(now); out = { text: htmlToText(b.html), spoken: b.spoken }; break; }
     case "research": out = { text: htmlToText((await researchParts(now, warsawDate(now))).html) }; break;
     case "web": { const w = await webResearch(intent.query, now); out = { text: htmlToText(w.html), spoken: w.spoken }; break; }
+    case "weather": out = { text: htmlToText(await weatherFor(intent.date, now)) }; break;
+    case "undo": out = { text: await undoLastReminder(mem.lastReminder) }; break;
+    case "help": out = { text: "Pisz albo mów normalnie: przypomnienia, plan dnia, pogoda, brief, tematy tygodnia, wyszukiwanie w internecie. Pamiętam ostatnie wiadomości przez 30 minut." }; break;
+    case "app": out = { text: "Już jesteś w aplikacji 🙂" }; break;
+    case "clear": out = { text: "Czat Telegrama wyczyścisz w Ustawieniach → „Wyczyść czat teraz”." }; break;
+    case "setting": out = { text: "To ustawienie zmienisz w zakładce Ustawienia (albo napisz to samo do mnie na Telegramie – tam potwierdzisz przyciskiem)." }; break;
   }
+  await remember(mem.memory, analysis.heard || text || "(nagranie)", out.text, now, extra).catch((e) => console.error("pamięć:", e));
   const voice = audio || body.voice === true ? await speak(out.spoken ?? cleanForSpeech(out.text)) : null;
   return reply(200, { heard: analysis.heard, intent: intent.intent, text: out.text, undo: out.undo ?? null, audio: voice, via: analysis.via ?? null });
 }

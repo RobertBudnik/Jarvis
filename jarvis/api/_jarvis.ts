@@ -6,7 +6,7 @@ import { fetchEvents } from "../lib/calendar.js";
 import { polishDateLabel, warsawDate, warsawToUtc } from "../lib/time.js";
 import { fetchNews, parseFeedList } from "../lib/news.js";
 import { mapTopics, pickTopics, topicsPrompt } from "../lib/gemini.js";
-import { briefMessage, missedCallMessage, planMessage, researchMessage, webResearchMessage, webSpoken } from "../lib/messages.js";
+import { briefMessage, missedCallMessage, planMessage, researchMessage, weatherMessage, webResearchMessage, webSpoken } from "../lib/messages.js";
 import { copyMessage, deleteMessages, escapeHtml, getPinnedId, pinOnly, sendTelegram, sendVoice, type InlineKeyboard } from "../lib/telegram.js";
 import { idsToDelete } from "../lib/cleanup.js";
 import { spokenBrief } from "../lib/spoken.js";
@@ -16,6 +16,8 @@ import { addViaScript, deleteViaScript, readStore, saveToStore, scriptConfig } f
 import { applySettings, envDefaults } from "../lib/settings.js";
 import { EXACT_MARK } from "../lib/calendar.js";
 import { analyzeIntent, checkWhen, detectIntent, intentPrompt, type Analysis } from "../lib/assistant.js";
+import { memoryPrompt, pushTurns, readLastReminder, readMemory, type LastReminder, type Turn } from "../lib/memory.js";
+import { fetchWeather } from "../lib/weather.js";
 import { chatModels, groqChat, groqConfigured, groqTranscribe, groqWebSearch, providerOrder, type Provider } from "../lib/groq.js";
 import { callCaption, callerOnline, callId, callsEnabled, CALL_VALID_MS } from "../lib/caller.js";
 
@@ -246,12 +248,14 @@ export async function undoReminder(o: { id: string; start: Date | null }): Promi
  */
 export async function analyzeMessage(o: {
   text: string | null; audio?: { base64: string; mime: string }; context: string | null; now: Date; tm: Record<string, string | number>;
+  memory?: Turn[];
 }): Promise<Analysis> {
   const tz = { timeZone: "Europe/Warsaw" } as const;
+  const history = o.memory?.length ? memoryPrompt(o.memory, o.now.getTime()) : undefined;
   const nowLabel = new Intl.DateTimeFormat("pl-PL", { ...tz, hour: "2-digit", minute: "2-digit" }).format(o.now);
   const weekday = new Intl.DateTimeFormat("pl-PL", { ...tz, weekday: "long" }).format(o.now);
   const today = new Intl.DateTimeFormat("en-CA", { ...tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(o.now);
-  const promptFor = (hint?: string, text: string | null = o.text) => intentPrompt({ nowLabel, today, weekday, context: o.context, text, hint });
+  const promptFor = (hint?: string, text: string | null = o.text) => intentPrompt({ nowLabel, today, weekday, context: o.context, text, hint, history });
   try {
     const { result, via } = await withProviders("rozmowa", {
       gemini: () => analyzeWithGemini(o, promptFor),
@@ -331,6 +335,45 @@ async function analyzeWithGemini(o: AnalyzeInput, promptFor: PromptFor): Promise
   }
 }
 
+// ---------- pamięć rozmowy (Telegram + aplikacja, schowek Apps Script) ----------
+
+/** Świeży odczyt pamięci i ostatniego przypomnienia (nie z 60-sekundowego cache – rozmowa idzie szybko). */
+export async function loadMemory(now: Date): Promise<{ memory: Turn[]; lastReminder: LastReminder | null }> {
+  const { state } = await loadSettings(true).catch(() => ({ state: {} as Record<string, unknown> }));
+  return { memory: readMemory(state.chat, now.getTime()), lastReminder: readLastReminder(state.lastReminder, now.getTime()) };
+}
+
+/** Zapisuje wymianę (Robert → Jarvis) i ewentualnie inne pola stanu (np. lastReminder). Błąd tylko logujemy. */
+export async function remember(memory: Turn[], robert: string, jarvis: string, now: Date, extra: Record<string, unknown> = {}): Promise<void> {
+  const chat = pushTurns(memory, [{ who: "r", text: robert }, { who: "j", text: jarvis }], now.getTime());
+  await storeState({ chat, ...extra });
+}
+
+/** Czyści pamięć rozmowy (/clear, „wyczyść czat”). */
+export async function forgetMemory(): Promise<void> {
+  await storeState({ chat: null, lastReminder: null });
+}
+
+/** Pogoda słowami: dziś albo jutro (date YYYY-MM-DD; puste = dziś). */
+export async function weatherFor(date: string, now: Date): Promise<string> {
+  const today = warsawDate(now);
+  const tomorrow = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10) + 1)).toISOString().slice(0, 10);
+  const day = !date || date === today ? 0 : date === tomorrow ? 1 : -1;
+  if (day < 0) return "🌤 Prognozę mam na dziś i jutro – zapytaj o jeden z tych dni.";
+  const w = await fetchWeather(process.env.WEATHER_LAT || "52.4064", process.env.WEATHER_LON || "16.9252", day);
+  return weatherMessage({ label: day ? "Jutro" : "Dziś", city: process.env.WEATHER_CITY || "Poznań", w });
+}
+
+/** „Cofnij to” – usuwa ostatnie przypomnienie zapisane przez Jarvisa (z pamięci, max 30 min). */
+export async function undoLastReminder(last: LastReminder | null): Promise<string> {
+  if (!last) return "Nie mam czego cofnąć – w ostatnich 30 minutach nie zapisywałem przypomnienia.";
+  const m = last.undo.match(/^([a-v0-9]{5,60})(?::(\d{9,11}))?$/);
+  if (!m) return "Nie mam czego cofnąć.";
+  await undoReminder({ id: m[1], start: m[2] ? new Date(Number(m[2]) * 1000) : null });
+  await storeState({ lastReminder: null });
+  return `↩️ Cofnięte – usunąłem z kalendarza: „${last.text}”.`;
+}
+
 // ---------- ustawienia z aplikacji (schowek Apps Script) ----------
 
 const DEFAULTS = envDefaults(process.env); // zmienne z Vercela – wartości domyślne
@@ -380,6 +423,7 @@ export async function storeState(changes: Record<string, unknown>): Promise<void
  * /clear: czyści czat od `fromId` w dół (łącznie z nim), zostawia ostatni poranny brief i przypięty research.
  */
 export async function clearChat(fromId: number) {
+  await forgetMemory();
   const { state } = await loadSettings(true);
   const brief = Number(state.lastBriefId) || null;
   return { keptBrief: brief, ...(await cleanupBefore(fromId + 1, [brief])) };
